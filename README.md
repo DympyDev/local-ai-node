@@ -2,8 +2,8 @@
 
 Local AI Node is a reproducible setup project for Ubuntu 24.04 LTS local-AI
 workstations built around AMD Ryzen AI hardware. The project is in early v0.1
-development; the current implementation establishes the safe host-validation
-and configuration-management foundation.
+development and implements the complete v0.1 workstation flow for validation
+on the reference Framework Desktop.
 
 ## Implemented milestones
 
@@ -14,7 +14,7 @@ The repository foundation includes:
 - strict Ubuntu 24.04 host validation;
 - installation of a small baseline package set;
 - a read-only `ai-node` diagnostic command with human and JSON output;
-- no disk, firmware, bootloader, GPU-memory, or network-listener changes.
+- no disk partitioning, firmware changes, or unauthenticated network listeners.
 
 AMD host validation now also:
 
@@ -71,6 +71,19 @@ For a non-interactive run:
 The bootstrap installs Ubuntu's `ansible-core` package if necessary and then
 runs the local playbook. It must be run as a normal user with sudo access.
 
+For a tagged release, the same thin script supports piped setup when given the
+repository URL. Replace the placeholder after publishing the repository:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/v0.1.0/bootstrap.sh \
+  | AI_NODE_REPOSITORY=https://github.com/<owner>/<repo> \
+    AI_NODE_VERSION=v0.1.0 bash
+```
+
+Setup logs are written under `/var/log/local-ai-node/`. They include the
+selected profile, detected CPU/RAM, Ansible output, failed command, and final
+exit status; secrets and credentials are not accepted as bootstrap arguments.
+
 ## Diagnostics
 
 ```bash
@@ -94,3 +107,10 @@ ansible-playbook --syntax-check -i ansible/inventory.local.yml ansible/playbook.
 
 See [LOCAL_AI_NODE_SPEC.md](LOCAL_AI_NODE_SPEC.md) for the complete scope and
 milestone plan.
+
+Additional documentation:
+
+- [Ubuntu installation](docs/install-ubuntu.md)
+- [Two-drive dual boot](docs/install-dualboot.md)
+- [Architecture](docs/architecture.md)
+- [Troubleshooting](docs/troubleshooting.md)
