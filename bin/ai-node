@@ -515,10 +515,10 @@ def print_doctor(data: dict[str, Any]) -> None:
 def exit_code(data: dict[str, Any]) -> int:
     if not data["system"]["supported"]:
         return EXIT_UNSUPPORTED
-    if data["memory"]["pendingReboot"]:
-        return EXIT_REBOOT_REQUIRED
     if data["failures"]:
         return EXIT_FAILED
+    if data["memory"]["pendingReboot"]:
+        return EXIT_REBOOT_REQUIRED
     if data["warnings"]:
         return EXIT_WARNING
     return EXIT_READY

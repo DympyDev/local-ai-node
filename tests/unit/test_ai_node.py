@@ -86,12 +86,21 @@ class AiNodeTests(unittest.TestCase):
         )
         json.dumps(data)
 
-    def test_pending_reboot_takes_precedence(self):
+    def test_required_failure_takes_precedence_over_pending_reboot(self):
         data = {
             "system": {"supported": True},
             "memory": {"pendingReboot": True},
             "failures": ["not configured"],
             "warnings": [],
+        }
+        self.assertEqual(ai_node.EXIT_FAILED, ai_node.exit_code(data))
+
+    def test_pending_reboot_uses_exit_four_without_failures(self):
+        data = {
+            "system": {"supported": True},
+            "memory": {"pendingReboot": True},
+            "failures": [],
+            "warnings": ["ROCm backend is unavailable"],
         }
         self.assertEqual(ai_node.EXIT_REBOOT_REQUIRED, ai_node.exit_code(data))
 
@@ -145,7 +154,7 @@ class AiNodeTests(unittest.TestCase):
             data = ai_node.diagnostic()
         self.assertEqual(96, data["memory"]["targetGiB"])
         self.assertEqual(["memory"], data["memory"]["rebootReasons"])
-        self.assertEqual(ai_node.EXIT_REBOOT_REQUIRED, ai_node.exit_code(data))
+        self.assertEqual(ai_node.EXIT_FAILED, ai_node.exit_code(data))
 
     def test_wildcard_lemonade_listener_is_a_failure(self):
         temporary, root = self.make_root()

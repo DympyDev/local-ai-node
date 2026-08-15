@@ -13,8 +13,9 @@ From the `feat/complete-v0.1` checkout:
 ```
 
 The normal first result is exit code `4`, because a new TTM allocation requires
-a reboot. Setup should still install and exercise both inference backends before
-returning that code. Reboot and run the same command again:
+a reboot. Setup should still exercise the Vulkan fallback and attempt ROCm when
+the runtime supports it before returning that code. Reboot and run the same
+command again:
 
 ```bash
 sudo reboot
