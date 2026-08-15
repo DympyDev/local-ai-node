@@ -128,10 +128,26 @@
 - name: Reject non-loopback Lemonade listeners
   ansible.builtin.assert:
     that:
-      - ai_node_tcp_listeners.stdout is not regex('(?m)^(?:LISTEN\\s+)?[^\\n]*(?:0\\.0\\.0\\.0|\\[?::\\]?|\\*):13305\\s')
+      - >-
+        ai_node_tcp_listeners.stdout_lines |
+        select('search', '127\\.0\\.0\\.1:13305\\s') |
+        list | length > 0
+      - >-
+        ai_node_tcp_listeners.stdout_lines |
+        select('search', ':13305\\s') |
+        reject('search', '127\\.0\\.0\\.1:13305\\s') |
+        list | length == 0
     fail_msg: >-
-      Lemonade is listening on a wildcard address at port 13305. Local AI Node
-      refuses unauthenticated LAN exposure; inspect lemond configuration.
+      Lemonade is not listening exclusively on 127.0.0.1:13305. Local AI Node
+      refuses unauthenticated LAN exposure; inspect lemond configuration and
+      the reported TCP listeners.
+
+- name: Report Lemonade service configuration
+  ansible.builtin.debug:
+    msg:
+      - "Lemonade version: {{ ai_node_lemonade_version.stdout }}"
+      - "API: {{ ai_node_api_url }}"
+      - "Network exposure: loopback only"
 
 - name: Persist Lemonade status
   ansible.builtin.template:

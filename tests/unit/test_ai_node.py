@@ -170,7 +170,36 @@ class AiNodeTests(unittest.TestCase):
 
         self.assertFalse(data["inference"]["localhostOnly"])
         self.assertIn(
-            "Lemonade API is exposed on a wildcard network address", data["failures"]
+            "Lemonade API is exposed on a non-loopback network address",
+            data["failures"],
+        )
+
+    def test_explicit_lan_lemonade_listener_is_a_failure(self):
+        temporary, root = self.make_root()
+        self.addCleanup(temporary.cleanup)
+
+        def output(argv, timeout=5):
+            outputs = {
+                "systemctl": "active",
+                "ss": "LISTEN 0 4096 192.168.1.25:13305 0.0.0.0:*",
+                "lemonade": "lemonade version 11.6.0",
+            }
+            return outputs.get(argv[0], "")
+
+        def installed(command):
+            return f"/usr/bin/{command}" if command in {"lemond", "lemonade"} else None
+
+        with mock.patch.dict("os.environ", {"AI_NODE_ROOT": str(root)}, clear=False), mock.patch.object(
+            ai_node, "command_output", side_effect=output
+        ), mock.patch.object(ai_node, "api_healthy", return_value=True), mock.patch.object(
+            ai_node.shutil, "which", side_effect=installed
+        ):
+            data = ai_node.diagnostic()
+
+        self.assertFalse(data["inference"]["localhostOnly"])
+        self.assertIn(
+            "Lemonade API is exposed on a non-loopback network address",
+            data["failures"],
         )
 
     def test_backend_smoke_state_drives_readiness(self):
