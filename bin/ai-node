@@ -109,7 +109,7 @@ def secure_boot_state() -> bool | None:
 
 
 def amd_gpu() -> str | None:
-    for line in command_output(["lspci"]).splitlines():
+    for line in command_output(["lspci", "-nnk"]).splitlines():
         lowered = line.lower()
         if ("vga" in lowered or "display" in lowered or "3d controller" in lowered) and (
             "amd" in lowered or "ati" in lowered
@@ -157,7 +157,7 @@ def diagnostic() -> dict[str, Any]:
     supported_os = release.get("ID") == "ubuntu" and version_id == "24.04"
     render_devices = sorted(glob.glob(str(rooted("/dev/dri/render*"))))
     groups = current_groups()
-    vulkan_output = command_output(["vulkaninfo", "--summary"], timeout=10)
+    vulkan_output = command_output(["vulkaninfo", "--summary"], timeout=15)
     rocm_output = command_output(["rocminfo"], timeout=10)
     gpu = amd_gpu()
     lemonade_installed = bool(shutil.which("lemonade-server") or shutil.which("lemonade"))
@@ -175,7 +175,10 @@ def diagnostic() -> dict[str, Any]:
         failures.append("AMD GPU not detected")
     if not render_devices:
         failures.append("DRM render device not detected")
-    if not vulkan_output or not re.search(r"(amd|radeon)", vulkan_output, re.IGNORECASE):
+    vulkan_healthy = bool(
+        vulkan_output and re.search(r"(amd|radeon)", vulkan_output, re.IGNORECASE)
+    )
+    if not vulkan_healthy:
         failures.append("Vulkan AMD device validation failed")
     if not lemonade_installed:
         failures.append("Lemonade Server not installed")
@@ -216,7 +219,7 @@ def diagnostic() -> dict[str, Any]:
             "renderDevices": [Path(path).name for path in render_devices],
             "videoGroup": "video" in groups,
             "renderGroup": "render" in groups,
-            "vulkanHealthy": "Vulkan AMD device validation failed" not in failures,
+            "vulkanHealthy": vulkan_healthy,
             "rocmHealthy": "ROCm runtime validation unavailable" not in warnings,
         },
         "memory": {

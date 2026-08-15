@@ -1,0 +1,98 @@
+---
+- name: Query PCI devices
+  ansible.builtin.command:
+    argv: [lspci, -nnk]
+  register: ai_node_amd_lspci
+  changed_when: false
+
+- name: Require an AMD display controller
+  ansible.builtin.assert:
+    that:
+      - >-
+        ai_node_amd_lspci.stdout is
+        regex('(?im)^.*(VGA compatible controller|Display controller|3D controller).*(AMD|ATI).*$')
+    fail_msg: >-
+      No AMD display controller was detected. Local AI Node v0.1 requires a
+      supported AMD GPU and made no GPU, memory, or boot configuration changes.
+
+- name: Discover DRM render devices
+  ansible.builtin.find:
+    paths: /dev/dri
+    patterns: "renderD*"
+    file_type: any
+    recurse: false
+  register: ai_node_render_devices
+
+- name: Require a DRM render device
+  ansible.builtin.assert:
+    that:
+      - ai_node_render_devices.matched | int > 0
+    fail_msg: >-
+      The AMD GPU was detected, but no /dev/dri/renderD* device is available.
+      Check that the inbox amdgpu kernel driver loaded successfully.
+
+- name: Ensure standard GPU access groups exist
+  ansible.builtin.group:
+    name: "{{ item }}"
+    system: true
+    state: present
+  loop:
+    - render
+    - video
+
+- name: Grant the invoking user GPU device access
+  ansible.builtin.user:
+    name: "{{ ai_node_user }}"
+    groups:
+      - render
+      - video
+    append: true
+  register: ai_node_gpu_groups
+
+- name: Verify render-device access as the invoking user
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - --user
+      - "{{ ai_node_user }}"
+      - --
+      - test
+      - -r
+      - "{{ ai_node_render_devices.files[0].path }}"
+  changed_when: false
+
+- name: Query Vulkan devices as the invoking user
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - --user
+      - "{{ ai_node_user }}"
+      - --
+      - vulkaninfo
+      - --summary
+  register: ai_node_vulkan_info
+  changed_when: false
+
+- name: Require Vulkan to expose an AMD device
+  ansible.builtin.assert:
+    that:
+      - ai_node_vulkan_info.stdout is regex('(?i)(AMD|Radeon)')
+    fail_msg: >-
+      Vulkan is installed, but vulkaninfo did not expose an AMD device for
+      {{ ai_node_user }}. Review amdgpu and Mesa initialization before retrying.
+
+- name: Detect AMD compute device
+  ansible.builtin.stat:
+    path: /dev/kfd
+  register: ai_node_kfd
+
+- name: Report AMD host validation
+  ansible.builtin.debug:
+    msg:
+      - "AMD display controller: detected"
+      - "DRM render device: {{ ai_node_render_devices.files[0].path }}"
+      - "Vulkan AMD device: detected"
+      - "/dev/kfd: {{ 'detected' if ai_node_kfd.stat.exists else 'not detected; ROCm may be unavailable' }}"
+      - >-
+        GPU group membership:
+        {{ 'updated; log out and back in before manual GPU access' if ai_node_gpu_groups.changed else 'already configured' }}

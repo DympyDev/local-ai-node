@@ -90,6 +90,28 @@ class AiNodeTests(unittest.TestCase):
         }
         self.assertEqual(ai_node.EXIT_REBOOT_REQUIRED, ai_node.exit_code(data))
 
+    def test_vulkan_requires_an_amd_device(self):
+        temporary, root = self.make_root()
+        self.addCleanup(temporary.cleanup)
+        (root / "dev/dri/renderD128").touch()
+
+        def output(argv, timeout=5):
+            outputs = {
+                "lspci": "03:00.0 VGA compatible controller: AMD Radeon 8060S",
+                "vulkaninfo": "GPU0: llvmpipe (LLVM software rasterizer)",
+            }
+            return outputs.get(argv[0], "")
+
+        with mock.patch.dict("os.environ", {"AI_NODE_ROOT": str(root)}, clear=False), mock.patch.object(
+            ai_node, "command_output", side_effect=output
+        ), mock.patch.object(ai_node, "api_healthy", return_value=False), mock.patch.object(
+            ai_node.shutil, "which", return_value=None
+        ):
+            data = ai_node.diagnostic()
+
+        self.assertFalse(data["amd"]["vulkanHealthy"])
+        self.assertIn("Vulkan AMD device validation failed", data["failures"])
+
 
 if __name__ == "__main__":
     unittest.main()

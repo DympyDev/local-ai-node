@@ -9,5 +9,7 @@
       tags: [preflight]
     - role: base
       tags: [base]
+    - role: amd_host
+      tags: [amd, amd_host]
     - role: doctor
       tags: [doctor]

@@ -14,13 +14,6 @@
     path: /sys/firmware/efi
   register: ai_node_uefi
 
-- name: Detect AMD display controllers
-  ansible.builtin.command:
-    argv: [lspci, -nn]
-  register: ai_node_lspci
-  changed_when: false
-  failed_when: false
-
 - name: Report detected host
   ansible.builtin.debug:
     msg:
@@ -28,6 +21,3 @@
       - "CPU: {{ ansible_facts.processor | default([]) | last | default('unknown') }}"
       - "RAM: {{ (ansible_facts.memtotal_mb / 1024) | round(1) }} GiB"
       - "Firmware: {{ 'UEFI' if ai_node_uefi.stat.exists else 'legacy or undetected' }}"
-      - >-
-        AMD display controller:
-        {{ 'detected' if ((ai_node_lspci.stdout | default('')) | regex_search('(?im)^(.*(VGA|Display).*(AMD|ATI).*)$')) else 'not detected' }}

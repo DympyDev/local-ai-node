@@ -5,9 +5,9 @@ workstations built around AMD Ryzen AI hardware. The project is in early v0.1
 development; the current implementation establishes the safe host-validation
 and configuration-management foundation.
 
-## Current milestone
+## Implemented milestones
 
-Milestone 1 includes:
+The repository foundation includes:
 
 - a thin, rerunnable `bootstrap.sh`;
 - an Ansible playbook with preflight, base, and diagnostic roles;
@@ -16,9 +16,20 @@ Milestone 1 includes:
 - a read-only `ai-node` diagnostic command with human and JSON output;
 - no disk, firmware, bootloader, GPU-memory, or network-listener changes.
 
+AMD host validation now also:
+
+- requires an AMD display controller and DRM render device;
+- installs Ubuntu's Vulkan validation tooling;
+- grants the invoking user membership in the standard `render` and `video`
+  groups;
+- runs `vulkaninfo --summary` as that user and requires an AMD device;
+- reports `/dev/kfd` separately so ROCm availability does not hide a healthy
+  Vulkan fallback.
+
 Lemonade, TTM configuration, backend installation, and dual-boot integration
 are not installed yet. `ai-node doctor` intentionally reports those missing
-readiness requirements.
+readiness requirements. If group membership changes, log out and back in before
+running GPU tools manually.
 
 ## Run locally
 
