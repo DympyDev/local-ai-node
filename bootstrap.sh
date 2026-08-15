@@ -2,7 +2,8 @@
 set -Eeuo pipefail
 
 readonly EXIT_UNSUPPORTED_HOST=3
-readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 readonly -a ORIGINAL_ARGS=("$@")
 
 profile="workstation"
@@ -103,6 +104,7 @@ if [[ ! -f "$SCRIPT_DIR/ansible/playbook.yml" ]]; then
   download_dir="$(mktemp -d)"
   archive="$download_dir/source.tar.gz"
   cleanup_download() {
+    # shellcheck disable=SC2317  # Invoked indirectly by the EXIT trap.
     rm -rf -- "$download_dir"
   }
   trap cleanup_download EXIT
@@ -152,8 +154,10 @@ sudo install -d -o root -g root -m 0750 /var/log/local-ai-node
 setup_log="/var/log/local-ai-node/setup-$(date -u +%Y%m%dT%H%M%SZ).log"
 sudo install -o root -g root -m 0640 /dev/null "$setup_log"
 exec > >(sudo tee -a "$setup_log") 2>&1
-trap 'rc=$?; printf "Setup ended (exit %s) at %s\\n" "$rc" "$(date -u +%FT%TZ)"' EXIT
-trap 'rc=$?; printf "FAILED at line %s (exit %s): %s\\n" "$LINENO" "$rc" "$BASH_COMMAND" >&2' ERR
+setup_exit_status=0
+error_exit_status=0
+trap 'setup_exit_status=$?; printf "Setup ended (exit %s) at %s\\n" "$setup_exit_status" "$(date -u +%FT%TZ)"' EXIT
+trap 'error_exit_status=$?; printf "FAILED at line %s (exit %s): %s\\n" "$LINENO" "$error_exit_status" "$BASH_COMMAND" >&2' ERR
 
 printf '\nSetup started at %s\n' "$(date -u +%FT%TZ)"
 printf 'Log: %s\n' "$setup_log"
