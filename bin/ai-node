@@ -197,7 +197,7 @@ def physical_disks_for(source: str | None) -> list[str]:
 def boot_diagnostic() -> dict[str, Any]:
     persisted = load_json("/var/lib/local-ai-node/boot.json")
     efi_output = command_output(["efibootmgr", "-v"])
-    if not efi_output:
+    if not re.search(r"(?im)^Boot[0-9A-F]{4}", efi_output):
         return persisted or {
             "mode": "unknown",
             "windowsDetected": False,
