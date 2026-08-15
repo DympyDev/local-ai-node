@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+if [[ "$*" != "doctor --json" ]]; then
+  printf 'fake ai-node only supports: doctor --json\n' >&2
+  exit 2
+fi
+
+command cat "${AI_NODE_TEST_REPORT:?AI_NODE_TEST_REPORT is required}"
+exit "${AI_NODE_TEST_STATUS:-0}"

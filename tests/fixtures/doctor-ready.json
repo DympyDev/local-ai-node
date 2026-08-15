@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "ready": true,
+  "version": "0.1.0",
+  "system": {
+    "os": "Ubuntu 24.04.4 LTS",
+    "supported": true,
+    "kernel": "6.11.0",
+    "firmware": "UEFI",
+    "secureBoot": true,
+    "tpmAvailable": true
+  },
+  "hardware": {
+    "cpu": "AMD Ryzen AI Max+ 395",
+    "memoryGiB": 125.7,
+    "gpu": "AMD Radeon 8060S",
+    "architecture": "gfx1151"
+  },
+  "amd": {
+    "kfdAvailable": true,
+    "renderDevices": ["renderD128"],
+    "accessibleRenderDevices": ["renderD128"],
+    "kfdAccessible": true,
+    "videoGroup": true,
+    "renderGroup": true,
+    "vulkanHealthy": true,
+    "rocmHealthy": true
+  },
+  "memory": {
+    "profile": "balanced",
+    "targetGiB": 96,
+    "activeGiB": 96,
+    "managed": true,
+    "toolAvailable": true,
+    "toolVersion": "amd-ttm 0.2.20",
+    "pendingReboot": false,
+    "rebootReasons": []
+  },
+  "inference": {
+    "lemonadeInstalled": true,
+    "lemonadeVersion": "lemonade version 11.6.0",
+    "serviceRunning": true,
+    "apiUrl": "http://127.0.0.1:13305",
+    "apiHealthy": true,
+    "localhostOnly": true,
+    "defaultBackend": "llamacpp-rocm",
+    "rocmBackendHealthy": true,
+    "vulkanBackendHealthy": true
+  },
+  "boot": {
+    "mode": "single",
+    "requestedMode": "auto",
+    "windowsDetected": false,
+    "windowsEfiEntry": false,
+    "ubuntuEfiEntry": true,
+    "ubuntuDisk": "/dev/nvme0n1",
+    "windowsDisk": null,
+    "windowsEfiPartition": null,
+    "separatePhysicalDisks": null,
+    "integrationConfigured": false
+  },
+  "warnings": [],
+  "failures": []
+}

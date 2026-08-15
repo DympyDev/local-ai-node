@@ -21,10 +21,13 @@ jobs:
       - name: Run Python unit tests
         run: python3 -m unittest discover -s tests/unit -v
 
-      - name: Check bootstrap shell
+      - name: Check shell scripts
         run: |
-          bash -n bootstrap.sh
-          shellcheck bootstrap.sh
+          bash -n bootstrap.sh scripts/acceptance.sh tests/integration/test_acceptance.sh
+          shellcheck bootstrap.sh scripts/acceptance.sh tests/integration/test_acceptance.sh tests/fixtures/bin/ai-node
+
+      - name: Test acceptance harness
+        run: bash tests/integration/test_acceptance.sh
 
       - name: Check Ansible playbook
         run: >-
