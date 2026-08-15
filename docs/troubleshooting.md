@@ -72,8 +72,9 @@ Confirm that port 13305 is loopback-only:
 ss -ltn | grep 13305
 ```
 
-The expected address is `127.0.0.1:13305`, never `0.0.0.0:13305`, `*:13305`,
-or `[::]:13305`.
+The only expected address is `127.0.0.1:13305`. Wildcard addresses such as
+`0.0.0.0:13305`, `*:13305`, and `[::]:13305`, as well as an explicit LAN
+address, fail readiness checks.
 
 ## ROCm fails but Vulkan works
 

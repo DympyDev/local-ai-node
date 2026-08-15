@@ -14,7 +14,7 @@ The repository foundation includes:
 - strict Ubuntu 24.04 host validation;
 - installation of a small baseline package set;
 - a read-only `ai-node` diagnostic command with human and JSON output;
-- no disk partitioning, firmware changes, or unauthenticated network listeners.
+- no disk partitioning, firmware changes, or unauthenticated LAN listeners.
 
 AMD host validation now also:
 
@@ -35,7 +35,7 @@ allows the bootstrap to perform that reboot explicitly.
 Lemonade Server is installed from its official stable Ubuntu PPA, constrained
 to the validated `11.x` release series, enabled as the system `lemond` service,
 and explicitly bound to `127.0.0.1:13305`. Setup verifies both the liveness and
-models endpoints and refuses a wildcard listener.
+models endpoints and refuses every non-loopback listener on the API port.
 
 Lemonade installs both ROCm and Vulkan llama.cpp backends. Setup downloads the
 0.38 GB `Qwen3-0.6B-GGUF` model and performs a real load and chat completion on
