@@ -3,6 +3,7 @@ set -Eeuo pipefail
 
 readonly EXIT_UNSUPPORTED_HOST=3
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly -a ORIGINAL_ARGS=("$@")
 
 profile="workstation"
 memory_profile="balanced"
@@ -92,8 +93,32 @@ if [[ "${ID:-}" != "ubuntu" || "${VERSION_ID:-}" != "24.04" ]]; then
 fi
 
 [[ $EUID -ne 0 ]] || die "run bootstrap as a normal user; it will request sudo when needed"
-[[ -f "$SCRIPT_DIR/ansible/playbook.yml" ]] || \
-  die "ansible/playbook.yml was not found; clone the repository before running bootstrap"
+
+if [[ ! -f "$SCRIPT_DIR/ansible/playbook.yml" ]]; then
+  repository="${AI_NODE_REPOSITORY:-}"
+  release_ref="${AI_NODE_VERSION:-v0.1.0}"
+  [[ -n "$repository" ]] || die \
+    "piped setup requires AI_NODE_REPOSITORY=https://github.com/<owner>/<repo>"
+  repository="${repository%.git}"
+  download_dir="$(mktemp -d)"
+  archive="$download_dir/source.tar.gz"
+  cleanup_download() {
+    rm -rf -- "$download_dir"
+  }
+  trap cleanup_download EXIT
+  printf 'Fetching Local AI Node %s from %s...\n' "$release_ref" "$repository"
+  curl -fsSL "$repository/archive/refs/tags/$release_ref.tar.gz" -o "$archive"
+  tar -xzf "$archive" -C "$download_dir"
+  fetched_playbook="$(find "$download_dir" -mindepth 3 -maxdepth 3 -type f \
+    -path '*/ansible/playbook.yml' -print -quit)"
+  [[ -n "$fetched_playbook" ]] || die "downloaded release does not contain ansible/playbook.yml"
+  fetched_root="$(dirname -- "$(dirname -- "$fetched_playbook")")"
+  set +e
+  bash "$fetched_root/bootstrap.sh" "${ORIGINAL_ARGS[@]}"
+  remote_rc=$?
+  set -e
+  exit "$remote_rc"
+fi
 
 version="$(tr -d '[:space:]' < "$SCRIPT_DIR/VERSION")"
 cpu="$(awk -F: '/^model name[[:space:]]*:/{sub(/^[[:space:]]+/, "", $2); print $2; exit}' /proc/cpuinfo)"
@@ -122,6 +147,19 @@ if [[ "$assume_yes" != true ]]; then
 fi
 
 sudo -v
+
+sudo install -d -o root -g root -m 0750 /var/log/local-ai-node
+setup_log="/var/log/local-ai-node/setup-$(date -u +%Y%m%dT%H%M%SZ).log"
+sudo install -o root -g root -m 0640 /dev/null "$setup_log"
+exec > >(sudo tee -a "$setup_log") 2>&1
+trap 'rc=$?; printf "Setup ended (exit %s) at %s\\n" "$rc" "$(date -u +%FT%TZ)"' EXIT
+trap 'rc=$?; printf "FAILED at line %s (exit %s): %s\\n" "$LINENO" "$rc" "$BASH_COMMAND" >&2' ERR
+
+printf '\nSetup started at %s\n' "$(date -u +%FT%TZ)"
+printf 'Log: %s\n' "$setup_log"
+printf 'Version: v%s\nProfile: %s\nMemory: %s\nBoot: %s\n' \
+  "$version" "$profile" "$memory_profile" "$boot_mode"
+printf 'CPU: %s\nRAM: %s GiB\n' "${cpu:-unknown}" "${memory_gib:-unknown}"
 
 if ! command -v ansible-playbook >/dev/null 2>&1; then
   printf 'Installing the minimal Ansible prerequisite...\n'
@@ -153,4 +191,4 @@ elif find /var/lib/local-ai-node/reboot-required.d -mindepth 1 -maxdepth 1 -type
   exit 4
 fi
 
-printf '\nSetup foundation complete. Run: ai-node doctor\n'
+printf '\nSetup complete. Run: ai-node doctor\n'
