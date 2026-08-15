@@ -234,6 +234,9 @@ def boot_diagnostic() -> dict[str, Any]:
     if windows_detected and ubuntu_disk and windows_disk:
         separate = ubuntu_disk != windows_disk
 
+    if windows_detected and separate is None and persisted.get("windowsDetected"):
+        return persisted
+
     if not windows_detected:
         mode = "single"
     elif separate is True:

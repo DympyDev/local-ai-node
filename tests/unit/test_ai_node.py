@@ -359,6 +359,45 @@ class AiNodeTests(unittest.TestCase):
 
         self.assertEqual(expected, boot)
 
+    def test_boot_detection_uses_persisted_state_when_disk_mapping_is_denied(self):
+        temporary, root = self.make_root()
+        self.addCleanup(temporary.cleanup)
+        state_dir = root / "var/lib/local-ai-node"
+        state_dir.mkdir(parents=True)
+        expected = {
+            "mode": "dual",
+            "windowsDetected": True,
+            "windowsEfiEntry": True,
+            "ubuntuEfiEntry": True,
+            "ubuntuDisk": "/dev/nvme1n1",
+            "windowsDisk": "/dev/nvme0n1",
+            "windowsEfiPartition": "/dev/nvme0n1p1",
+            "separatePhysicalDisks": True,
+            "integrationConfigured": True,
+        }
+        (state_dir / "boot.json").write_text(json.dumps(expected), encoding="utf-8")
+
+        def output(argv, timeout=5):
+            if argv[0] == "efibootmgr":
+                return (
+                    "Boot0001* ubuntu HD(1,GPT,aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa,0x800,0x100000)\n"
+                    "Boot0002* Windows Boot Manager HD(1,GPT,bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb,0x800,0x100000)"
+                )
+            if argv[0] == "blkid":
+                return "blkid: permission denied"
+            if argv[0] == "findmnt":
+                return "/dev/nvme1n1p3"
+            if argv[0] == "lsblk" and argv[-1] == "/dev/nvme1n1p3":
+                return "/dev/nvme1n1p3 part\n/dev/nvme1n1 disk"
+            return ""
+
+        with mock.patch.dict("os.environ", {"AI_NODE_ROOT": str(root)}, clear=False), mock.patch.object(
+            ai_node, "command_output", side_effect=output
+        ):
+            boot = ai_node.boot_diagnostic()
+
+        self.assertEqual(expected, boot)
+
     def test_complete_reference_fixture_is_ready(self):
         temporary, root = self.make_root()
         self.addCleanup(temporary.cleanup)
