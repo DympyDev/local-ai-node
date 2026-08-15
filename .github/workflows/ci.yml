@@ -31,6 +31,12 @@ jobs:
 
       - name: Check Ansible playbook
         run: |
+          # GitHub's hosted image may put a preinstalled pipx Ansible ahead of
+          # the Ubuntu packages installed above. Keep the CLI and Python module
+          # on the same apt-managed toolchain that bootstrap.sh uses.
+          export PATH="/usr/bin:$PATH"
+          ansible-playbook --version
+          ansible-lint --version
           ansible-playbook --syntax-check \
             -i ansible/inventory.local.yml \
             ansible/playbook.yml
