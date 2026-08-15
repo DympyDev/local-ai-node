@@ -39,4 +39,15 @@ AI_NODE_TEST_REPORT="$degraded_report" AI_NODE_TEST_STATUS=1 \
 grep -q 'Acceptance passed: 14 checks.' "$temporary_dir/degraded.txt"
 grep -q 'ROCm backend is unavailable' "$temporary_dir/degraded.txt"
 
+stale_windows_report="$temporary_dir/stale-windows-entry.json"
+jq '.boot.windowsEfiEntry = true |
+    .boot.windowsDetected = false |
+    .boot.mode = "single" |
+    .warnings = ["stale Windows UEFI entry does not resolve to an installed disk"]' \
+  "$ready_report" >"$stale_windows_report"
+AI_NODE_TEST_REPORT="$stale_windows_report" AI_NODE_TEST_STATUS=1 \
+  "$REPOSITORY_ROOT/scripts/acceptance.sh" >"$temporary_dir/stale-windows.txt"
+grep -q 'Acceptance passed: 14 checks.' "$temporary_dir/stale-windows.txt"
+grep -q 'stale Windows UEFI entry' "$temporary_dir/stale-windows.txt"
+
 printf 'Acceptance harness integration tests passed.\n'

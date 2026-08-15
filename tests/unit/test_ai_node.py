@@ -76,7 +76,13 @@ class AiNodeTests(unittest.TestCase):
         self.assertEqual("gfx1151", data["hardware"]["architecture"])
         self.assertEqual(125.0, data["hardware"]["memoryGiB"])
         self.assertTrue(data["amd"]["vulkanHealthy"])
-        self.assertTrue(data["boot"]["windowsDetected"])
+        self.assertFalse(data["boot"]["windowsDetected"])
+        self.assertTrue(data["boot"]["windowsEfiEntry"])
+        self.assertEqual("single", data["boot"]["mode"])
+        self.assertIn(
+            "stale Windows UEFI entry does not resolve to an installed disk",
+            data["warnings"],
+        )
         self.assertTrue(data["inference"]["serviceRunning"])
         self.assertTrue(data["inference"]["localhostOnly"])
         self.assertFalse(data["ready"])
@@ -340,6 +346,52 @@ class AiNodeTests(unittest.TestCase):
 
         self.assertEqual("unsupported-single-drive-dual-boot", boot["mode"])
         self.assertFalse(boot["separatePhysicalDisks"])
+
+    def test_boot_detection_treats_unresolved_windows_entry_as_stale(self):
+        temporary, root = self.make_root()
+        self.addCleanup(temporary.cleanup)
+        state_dir = root / "var/lib/local-ai-node"
+        state_dir.mkdir(parents=True)
+        (state_dir / "boot.json").write_text(
+            json.dumps(
+                {
+                    "mode": "windows-layout-unverified",
+                    "windowsDetected": True,
+                    "windowsEfiEntry": True,
+                    "ubuntuDisk": "/dev/nvme0n1",
+                    "windowsDisk": None,
+                    "windowsEfiPartition": None,
+                    "separatePhysicalDisks": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        def output(argv, timeout=5):
+            if argv[0] == "efibootmgr":
+                return (
+                    "Boot0001* ubuntu HD(1,GPT,aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa,0x800,0x100000)\n"
+                    "Boot0002* Windows Boot Manager HD(1,GPT,bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb,0x800,0x100000)"
+                )
+            if argv[0] == "findmnt":
+                return "/dev/nvme0n1p3"
+            if argv[0] == "blkid":
+                return ""
+            if argv[0] == "lsblk" and argv[-1] == "/dev/nvme0n1p3":
+                return "/dev/nvme0n1p3 part\n/dev/nvme0n1 disk"
+            return ""
+
+        with mock.patch.dict(
+            "os.environ", {"AI_NODE_ROOT": str(root)}, clear=False
+        ), mock.patch.object(ai_node, "command_output", side_effect=output):
+            boot = ai_node.boot_diagnostic()
+
+        self.assertEqual("single", boot["mode"])
+        self.assertFalse(boot["windowsDetected"])
+        self.assertTrue(boot["windowsEfiEntry"])
+        self.assertEqual("/dev/nvme0n1", boot["ubuntuDisk"])
+        self.assertIsNone(boot["windowsDisk"])
+        self.assertIsNone(boot["separatePhysicalDisks"])
 
     def test_boot_detection_uses_persisted_root_state_when_efi_query_fails(self):
         temporary, root = self.make_root()

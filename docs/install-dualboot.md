@@ -17,5 +17,9 @@ It enables `os-prober` only when those disks are conclusively different. If the
 layout is ambiguous or both systems share a disk, it reports the condition and
 does not modify GRUB.
 
+A Windows Boot Manager firmware entry can remain after Windows or its disk is
+removed. An entry whose GPT partition UUID no longer resolves is reported as
+stale and is not treated as an installed Windows layout.
+
 The native Windows UEFI entry remains intact and directly bootable. The project
 does not resize partitions, change BitLocker, or alter the firmware boot order.

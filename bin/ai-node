@@ -217,12 +217,16 @@ def boot_diagnostic() -> dict[str, Any]:
         r"HD\(\d+,GPT,([0-9A-F-]+),",
         efi_output,
     )
-    windows_detected = "windows boot manager" in efi_output.lower()
+    windows_efi_entry = "windows boot manager" in efi_output.lower()
     windows_partition = None
     if windows_match:
         partuuid = windows_match.group(1).lower()
         devices = command_output(["blkid", "-t", f"PARTUUID={partuuid}", "-o", "device"])
         windows_partition = devices.splitlines()[0].strip() if devices.strip() else None
+    # Firmware entries can outlive the operating system or disk they pointed
+    # to. Only claim an installed Windows layout when its EFI partition still
+    # resolves to a block device.
+    windows_detected = windows_partition is not None
 
     root_lines = command_output(["findmnt", "-n", "-o", "SOURCE", "/"]).splitlines()
     root_source = root_lines[0].strip() if root_lines else None
@@ -234,7 +238,13 @@ def boot_diagnostic() -> dict[str, Any]:
     if windows_detected and ubuntu_disk and windows_disk:
         separate = ubuntu_disk != windows_disk
 
-    if windows_detected and separate is None and persisted.get("windowsDetected"):
+    persisted_layout_verified = (
+        persisted.get("windowsDetected") is True
+        and bool(persisted.get("windowsDisk"))
+        and bool(persisted.get("windowsEfiPartition"))
+        and persisted.get("separatePhysicalDisks") is not None
+    )
+    if windows_efi_entry and separate is None and persisted_layout_verified:
         return persisted
 
     if not windows_detected:
@@ -249,7 +259,7 @@ def boot_diagnostic() -> dict[str, Any]:
     return {
         "mode": mode,
         "windowsDetected": windows_detected,
-        "windowsEfiEntry": windows_detected,
+        "windowsEfiEntry": windows_efi_entry,
         "ubuntuEfiEntry": bool(re.search(r"(?im)^Boot[0-9A-F]+\*?\s+ubuntu\b", efi_output)),
         "ubuntuDisk": ubuntu_disk,
         "windowsDisk": windows_disk,
@@ -359,7 +369,9 @@ def diagnostic() -> dict[str, Any]:
         warnings.append("Secure Boot is disabled")
     if not tpm_available:
         warnings.append("TPM device is unavailable")
-    if boot.get("windowsDetected") and boot.get("separatePhysicalDisks") is False:
+    if boot.get("windowsEfiEntry") and not boot.get("windowsDetected"):
+        warnings.append("stale Windows UEFI entry does not resolve to an installed disk")
+    elif boot.get("windowsDetected") and boot.get("separatePhysicalDisks") is False:
         warnings.append("single-drive Windows dual boot is outside v0.1 scope")
     elif boot.get("windowsDetected") and boot.get("separatePhysicalDisks") is None:
         warnings.append("Windows disk isolation could not be verified")
