@@ -17,7 +17,10 @@ ai_node_user: >-
 ai_node_base_packages:
   - ca-certificates
   - curl
+  - efibootmgr
   - git
+  - grub-common
+  - grub2-common
   - iproute2
   - jq
   - mokutil

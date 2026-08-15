@@ -1,0 +1,105 @@
+---
+- name: Detect boot layout
+  ansible.builtin.command:
+    argv: [/usr/local/bin/ai-node, boot, status, --json]
+  register: ai_node_boot_detect
+  changed_when: false
+
+- name: Parse boot layout
+  ansible.builtin.set_fact:
+    ai_node_boot_status: "{{ ai_node_boot_detect.stdout | from_json }}"
+
+- name: Require a verified two-drive layout when dual boot is requested
+  ansible.builtin.assert:
+    that:
+      - ai_node_boot_status.windowsDetected | bool
+      - ai_node_boot_status.separatePhysicalDisks is sameas true
+    fail_msg: >-
+      --boot dual requires a Windows UEFI entry whose EFI partition resolves
+      to a different physical disk from Ubuntu. Detection result:
+      {{ ai_node_boot_status }}
+  when: ai_node_boot_mode == 'dual'
+
+- name: Decide whether to configure GRUB integration
+  ansible.builtin.set_fact:
+    ai_node_configure_dual_boot: >-
+      {{ ai_node_boot_mode != 'single' and
+         ai_node_boot_status.windowsDetected | bool and
+         ai_node_boot_status.separatePhysicalDisks is sameas true }}
+
+- name: Install Windows discovery support
+  ansible.builtin.apt:
+    name: os-prober
+    state: present
+  register: ai_node_os_prober_package
+  when: ai_node_configure_dual_boot | bool
+
+- name: Verify os-prober can find Windows
+  ansible.builtin.command:
+    argv: [os-prober]
+  register: ai_node_os_prober
+  changed_when: false
+  failed_when: false
+  when: ai_node_configure_dual_boot | bool
+
+- name: Require a Windows os-prober result
+  ansible.builtin.assert:
+    that:
+      - ai_node_os_prober.stdout is regex('(?i)windows')
+    fail_msg: >-
+      Windows is on a separate physical disk, but os-prober could not produce
+      a Windows entry. GRUB was not changed; the native Windows UEFI entry is
+      still available through firmware.
+  when: ai_node_configure_dual_boot | bool
+
+- name: Configure safe GRUB Windows discovery
+  ansible.builtin.template:
+    src: grub.cfg.j2
+    dest: /etc/default/grub.d/40-local-ai-node.cfg
+    owner: root
+    group: root
+    mode: "0644"
+  register: ai_node_grub_config
+  when: ai_node_configure_dual_boot | bool
+
+- name: Remove project GRUB integration when not selected or safe
+  ansible.builtin.file:
+    path: /etc/default/grub.d/40-local-ai-node.cfg
+    state: absent
+  register: ai_node_grub_removed
+  when: not (ai_node_configure_dual_boot | bool)
+
+- name: Regenerate GRUB configuration
+  ansible.builtin.command:
+    argv: [update-grub]
+  when: >-
+    (ai_node_os_prober_package.changed | default(false)) or
+    (ai_node_grub_config.changed | default(false)) or
+    (ai_node_grub_removed.changed | default(false))
+
+- name: Verify generated GRUB Windows entry
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -Eiq
+      - Windows Boot Manager|Windows 11
+      - /boot/grub/grub.cfg
+  changed_when: false
+  when: ai_node_configure_dual_boot | bool
+
+- name: Persist boot status
+  ansible.builtin.template:
+    src: status.json.j2
+    dest: "{{ ai_node_state_dir }}/boot.json"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Report boot integration
+  ansible.builtin.debug:
+    msg:
+      - "Windows detected: {{ ai_node_boot_status.windowsDetected }}"
+      - "Ubuntu disk: {{ ai_node_boot_status.ubuntuDisk | default('unknown', true) }}"
+      - "Windows disk: {{ ai_node_boot_status.windowsDisk | default('unknown', true) }}"
+      - "Separate physical disks: {{ ai_node_boot_status.separatePhysicalDisks | default('unknown', true) }}"
+      - "GRUB integration configured: {{ ai_node_configure_dual_boot | bool }}"

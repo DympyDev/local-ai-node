@@ -43,8 +43,15 @@ each installed backend. ROCm is selected when that execution succeeds;
 otherwise a healthy Vulkan backend becomes the default and ROCm is reported as
 a warning.
 
-Dual-boot integration is not installed yet. If group membership changes, log
-out and back in before running GPU tools manually.
+Two-drive dual boot is detected from UEFI and block-device topology rather than
+filesystem labels. When Windows and Ubuntu are conclusively on separate disks,
+the bootstrap enables `os-prober` through a dedicated GRUB drop-in and verifies
+the generated Windows entry. Ambiguous and single-drive layouts are left
+untouched, and the native Windows UEFI entry is never changed. See
+[`docs/install-dualboot.md`](docs/install-dualboot.md).
+
+If group membership changes, log out and back in before running GPU tools
+manually.
 
 ## Run locally
 

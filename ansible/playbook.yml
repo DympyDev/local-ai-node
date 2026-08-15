@@ -17,5 +17,7 @@
       tags: [lemonade, inference]
     - role: backends
       tags: [backends, inference]
+    - role: boot
+      tags: [boot]
     - role: doctor
       tags: [doctor]

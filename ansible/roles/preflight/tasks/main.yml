@@ -14,6 +14,15 @@
     path: /sys/firmware/efi
   register: ai_node_uefi
 
+- name: Require UEFI firmware mode
+  ansible.builtin.assert:
+    that:
+      - ai_node_uefi.stat.exists
+    fail_msg: >-
+      Local AI Node v0.1 requires an installation booted in UEFI mode. No boot
+      integration was attempted. Disable Legacy/CSM boot and start Ubuntu via
+      its UEFI entry before retrying.
+
 - name: Report detected host
   ansible.builtin.debug:
     msg:

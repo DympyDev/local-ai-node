@@ -213,6 +213,59 @@ class AiNodeTests(unittest.TestCase):
         self.assertEqual("llamacpp-rocm", data["inference"]["defaultBackend"])
         self.assertNotIn("no validated hardware-accelerated inference backend", data["failures"])
 
+    def test_boot_detection_proves_separate_physical_disks(self):
+        temporary, root = self.make_root()
+        self.addCleanup(temporary.cleanup)
+
+        def output(argv, timeout=5):
+            if argv[0] == "efibootmgr":
+                return (
+                    "Boot0001* ubuntu HD(1,GPT,aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa,0x800,0x100000)\n"
+                    "Boot0002* Windows Boot Manager HD(1,GPT,bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb,0x800,0x100000)"
+                )
+            if argv[0] == "findmnt":
+                return "/dev/mapper/ubuntu--vg-root"
+            if argv[0] == "blkid":
+                return "/dev/nvme0n1p1"
+            if argv[0] == "lsblk" and argv[-1] == "/dev/mapper/ubuntu--vg-root":
+                return "/dev/mapper/ubuntu--vg-root lvm\n/dev/nvme1n1p3 part\n/dev/nvme1n1 disk"
+            if argv[0] == "lsblk" and argv[-1] == "/dev/nvme0n1p1":
+                return "/dev/nvme0n1p1 part\n/dev/nvme0n1 disk"
+            return ""
+
+        with mock.patch.dict("os.environ", {"AI_NODE_ROOT": str(root)}, clear=False), mock.patch.object(
+            ai_node, "command_output", side_effect=output
+        ):
+            boot = ai_node.boot_diagnostic()
+
+        self.assertEqual("dual", boot["mode"])
+        self.assertEqual("/dev/nvme1n1", boot["ubuntuDisk"])
+        self.assertEqual("/dev/nvme0n1", boot["windowsDisk"])
+        self.assertTrue(boot["separatePhysicalDisks"])
+
+    def test_boot_detection_rejects_same_physical_disk(self):
+        temporary, root = self.make_root()
+        self.addCleanup(temporary.cleanup)
+
+        def output(argv, timeout=5):
+            if argv[0] == "efibootmgr":
+                return "Boot0002* Windows Boot Manager HD(1,GPT,bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb,0x800,0x100000)"
+            if argv[0] == "findmnt":
+                return "/dev/nvme0n1p3"
+            if argv[0] == "blkid":
+                return "/dev/nvme0n1p1"
+            if argv[0] == "lsblk":
+                return f"{argv[-1]} part\n/dev/nvme0n1 disk"
+            return ""
+
+        with mock.patch.dict("os.environ", {"AI_NODE_ROOT": str(root)}, clear=False), mock.patch.object(
+            ai_node, "command_output", side_effect=output
+        ):
+            boot = ai_node.boot_diagnostic()
+
+        self.assertEqual("unsupported-single-drive-dual-boot", boot["mode"])
+        self.assertFalse(boot["separatePhysicalDisks"])
+
 
 if __name__ == "__main__":
     unittest.main()

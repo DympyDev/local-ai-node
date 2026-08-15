@@ -1,0 +1,12 @@
+{
+  "mode": {{ ai_node_boot_status.mode | to_json }},
+  "requestedMode": {{ ai_node_boot_mode | to_json }},
+  "windowsDetected": {{ ai_node_boot_status.windowsDetected | bool | lower }},
+  "windowsEfiEntry": {{ ai_node_boot_status.windowsEfiEntry | bool | lower }},
+  "ubuntuEfiEntry": {{ ai_node_boot_status.ubuntuEfiEntry | bool | lower }},
+  "ubuntuDisk": {{ ai_node_boot_status.ubuntuDisk | default(none, true) | to_json }},
+  "windowsDisk": {{ ai_node_boot_status.windowsDisk | default(none, true) | to_json }},
+  "windowsEfiPartition": {{ ai_node_boot_status.windowsEfiPartition | default(none, true) | to_json }},
+  "separatePhysicalDisks": {{ ai_node_boot_status.separatePhysicalDisks | default(none) | to_json }},
+  "integrationConfigured": {{ ai_node_configure_dual_boot | bool | lower }}
+}

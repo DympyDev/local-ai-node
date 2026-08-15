@@ -173,6 +173,83 @@ def api_healthy(url: str) -> bool:
         return False
 
 
+def physical_disks_for(source: str | None) -> list[str]:
+    if not source:
+        return []
+    source = re.sub(r"\[.*\]$", "", source.strip())
+    output = command_output(["lsblk", "-s", "-r", "-n", "-o", "PATH,TYPE", source])
+    disks = []
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) == 2 and fields[1] == "disk" and fields[0] not in disks:
+            disks.append(fields[0])
+    return disks
+
+
+def boot_diagnostic() -> dict[str, Any]:
+    persisted = load_json("/var/lib/local-ai-node/boot.json")
+    efi_output = command_output(["efibootmgr", "-v"])
+    if not efi_output:
+        return persisted or {
+            "mode": "unknown",
+            "windowsDetected": False,
+            "windowsEfiEntry": False,
+            "ubuntuEfiEntry": False,
+            "ubuntuDisk": None,
+            "windowsDisk": None,
+            "windowsEfiPartition": None,
+            "separatePhysicalDisks": None,
+            "integrationConfigured": rooted(
+                "/etc/default/grub.d/40-local-ai-node.cfg"
+            ).exists(),
+        }
+
+    windows_match = re.search(
+        r"(?im)^Boot[0-9A-F]+\*?\s+Windows Boot Manager.*?"
+        r"HD\(\d+,GPT,([0-9A-F-]+),",
+        efi_output,
+    )
+    windows_detected = "windows boot manager" in efi_output.lower()
+    windows_partition = None
+    if windows_match:
+        partuuid = windows_match.group(1).lower()
+        devices = command_output(["blkid", "-t", f"PARTUUID={partuuid}", "-o", "device"])
+        windows_partition = devices.splitlines()[0].strip() if devices.strip() else None
+
+    root_lines = command_output(["findmnt", "-n", "-o", "SOURCE", "/"]).splitlines()
+    root_source = root_lines[0].strip() if root_lines else None
+    ubuntu_disks = physical_disks_for(root_source)
+    windows_disks = physical_disks_for(windows_partition)
+    ubuntu_disk = ubuntu_disks[0] if len(ubuntu_disks) == 1 else None
+    windows_disk = windows_disks[0] if len(windows_disks) == 1 else None
+    separate = None
+    if windows_detected and ubuntu_disk and windows_disk:
+        separate = ubuntu_disk != windows_disk
+
+    if not windows_detected:
+        mode = "single"
+    elif separate is True:
+        mode = "dual"
+    elif separate is False:
+        mode = "unsupported-single-drive-dual-boot"
+    else:
+        mode = "windows-layout-unverified"
+
+    return {
+        "mode": mode,
+        "windowsDetected": windows_detected,
+        "windowsEfiEntry": windows_detected,
+        "ubuntuEfiEntry": bool(re.search(r"(?im)^Boot[0-9A-F]+\*?\s+ubuntu\b", efi_output)),
+        "ubuntuDisk": ubuntu_disk,
+        "windowsDisk": windows_disk,
+        "windowsEfiPartition": windows_partition,
+        "separatePhysicalDisks": separate,
+        "integrationConfigured": rooted(
+            "/etc/default/grub.d/40-local-ai-node.cfg"
+        ).exists(),
+    }
+
+
 def diagnostic() -> dict[str, Any]:
     config = load_config()
     release = parse_os_release()
@@ -194,6 +271,7 @@ def diagnostic() -> dict[str, Any]:
     )
     memory_state = load_json("/var/lib/local-ai-node/memory.json")
     backend_state = load_json("/var/lib/local-ai-node/backends.json")
+    boot = boot_diagnostic()
     reboot_reasons = sorted(
         path.name for path in rooted("/var/lib/local-ai-node/reboot-required.d").glob("*")
         if path.is_file()
@@ -235,6 +313,16 @@ def diagnostic() -> dict[str, Any]:
         warnings.append("current user is not in the video group")
     if not rocm_backend_healthy:
         warnings.append("ROCm backend is unavailable or failed validation")
+    if boot.get("windowsDetected") and boot.get("separatePhysicalDisks") is False:
+        warnings.append("single-drive Windows dual boot is outside v0.1 scope")
+    elif boot.get("windowsDetected") and boot.get("separatePhysicalDisks") is None:
+        warnings.append("Windows disk isolation could not be verified")
+    if (
+        config.get("bootMode") != "single"
+        and boot.get("separatePhysicalDisks") is True
+        and not boot.get("integrationConfigured")
+    ):
+        failures.append("safe dual-boot layout detected but GRUB integration is missing")
 
     ready = not failures and not pending_reboot
     return {
@@ -284,9 +372,8 @@ def diagnostic() -> dict[str, Any]:
             "vulkanBackendHealthy": vulkan_backend_healthy,
         },
         "boot": {
-            "mode": config.get("bootMode"),
-            "windowsDetected": "windows boot manager" in command_output(["efibootmgr"]).lower(),
-            "separatePhysicalDisks": None,
+            **boot,
+            "requestedMode": config.get("bootMode"),
         },
         "warnings": warnings,
         "failures": failures,
@@ -309,6 +396,7 @@ def print_doctor(data: dict[str, Any]) -> None:
     amd = data["amd"]
     inference = data["inference"]
     memory = data["memory"]
+    boot = data["boot"]
     print(f"Local AI Node {data['version']}")
     print("=" * 48)
     print("System")
@@ -340,6 +428,13 @@ def print_doctor(data: dict[str, Any]) -> None:
     print(f"  llama.cpp ROCm      {display_value(inference['rocmBackendHealthy'])}")
     print(f"  llama.cpp Vulkan    {display_value(inference['vulkanBackendHealthy'])}")
     print(f"  Default backend     {display_value(inference['defaultBackend'])}")
+    print("Boot")
+    print(f"  Configuration       {boot['mode']}")
+    print(f"  Ubuntu disk         {display_value(boot['ubuntuDisk'])}")
+    print(f"  Windows disk        {display_value(boot['windowsDisk'])}")
+    print(f"  Windows UEFI entry  {display_value(boot['windowsEfiEntry'])}")
+    print(f"  Ubuntu UEFI entry   {display_value(boot['ubuntuEfiEntry'])}")
+    print(f"  GRUB integration    {display_value(boot['integrationConfigured'])}")
     if data["warnings"]:
         print("Warnings")
         for warning in data["warnings"]:
@@ -375,6 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
     memory.add_argument("action", choices=["status"])
     boot = subparsers.add_parser("boot", help="show boot configuration")
     boot.add_argument("action", choices=["status"])
+    boot.add_argument("--json", action="store_true", dest="as_json")
     return parser
 
 
@@ -399,7 +495,22 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(data["memory"], indent=2, sort_keys=True))
         return EXIT_READY
     if args.command == "boot":
-        print(json.dumps(data["boot"], indent=2, sort_keys=True))
+        if args.as_json:
+            print(json.dumps(data["boot"], indent=2, sort_keys=True))
+        else:
+            boot = data["boot"]
+            print(f"Mode: {boot['mode']}")
+            print(f"Ubuntu disk: {display_value(boot['ubuntuDisk'])}")
+            print(f"Windows disk: {display_value(boot['windowsDisk'])}")
+            print(f"Windows detected: {display_value(boot['windowsDetected'])}")
+            print(
+                "Separate physical disks: "
+                f"{display_value(boot['separatePhysicalDisks'])}"
+            )
+            print(
+                "GRUB integration: "
+                f"{display_value(boot['integrationConfigured'])}"
+            )
         return EXIT_READY
     return EXIT_FAILED
 
