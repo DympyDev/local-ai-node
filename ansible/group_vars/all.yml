@@ -5,6 +5,8 @@ ai_node_memory_profile: balanced
 ai_node_boot_mode: auto
 ai_node_api_url: "http://127.0.0.1:13305"
 ai_node_amd_debug_tools_version: "0.2.20"
+ai_node_lemonade_major_version: "11"
+ai_node_lemonade_ppa: "ppa:lemonade-team/stable"
 ai_node_user: >-
   {{ lookup('ansible.builtin.env', 'SUDO_USER') |
      default(lookup('ansible.builtin.env', 'USER'), true) }}
@@ -13,11 +15,13 @@ ai_node_base_packages:
   - ca-certificates
   - curl
   - git
+  - iproute2
   - jq
   - mokutil
   - pciutils
   - pipx
   - python3
+  - software-properties-common
   - util-linux
   - vulkan-tools
   - wget

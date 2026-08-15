@@ -1,0 +1,8 @@
+{
+  "installed": true,
+  "version": {{ ai_node_lemonade_version.stdout | trim | to_json }},
+  "service": "running",
+  "apiUrl": {{ ai_node_api_url | to_json }},
+  "apiHealthy": true,
+  "localhostOnly": true
+}

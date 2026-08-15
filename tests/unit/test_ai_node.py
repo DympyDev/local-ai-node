@@ -59,6 +59,9 @@ class AiNodeTests(unittest.TestCase):
                 "rocminfo": "Agent 2 Name: gfx1151",
                 "mokutil": "SecureBoot enabled",
                 "efibootmgr": "Boot0001* Windows Boot Manager",
+                "systemctl": "active",
+                "ss": "LISTEN 0 4096 127.0.0.1:13305 0.0.0.0:*",
+                "lemonade": "lemonade version 11.6.0",
             }
             return outputs.get(argv[0], "")
 
@@ -74,6 +77,8 @@ class AiNodeTests(unittest.TestCase):
         self.assertEqual(125.0, data["hardware"]["memoryGiB"])
         self.assertTrue(data["amd"]["vulkanHealthy"])
         self.assertTrue(data["boot"]["windowsDetected"])
+        self.assertTrue(data["inference"]["serviceRunning"])
+        self.assertTrue(data["inference"]["localhostOnly"])
         self.assertFalse(data["ready"])
         self.assertIn(
             "hardware-accelerated inference backend validation is not implemented yet",
@@ -141,6 +146,32 @@ class AiNodeTests(unittest.TestCase):
         self.assertEqual(96, data["memory"]["targetGiB"])
         self.assertEqual(["memory"], data["memory"]["rebootReasons"])
         self.assertEqual(ai_node.EXIT_REBOOT_REQUIRED, ai_node.exit_code(data))
+
+    def test_wildcard_lemonade_listener_is_a_failure(self):
+        temporary, root = self.make_root()
+        self.addCleanup(temporary.cleanup)
+
+        def output(argv, timeout=5):
+            outputs = {
+                "systemctl": "active",
+                "ss": "LISTEN 0 4096 0.0.0.0:13305 0.0.0.0:*",
+            }
+            return outputs.get(argv[0], "")
+
+        def installed(command):
+            return f"/usr/bin/{command}" if command in {"lemond", "lemonade"} else None
+
+        with mock.patch.dict("os.environ", {"AI_NODE_ROOT": str(root)}, clear=False), mock.patch.object(
+            ai_node, "command_output", side_effect=output
+        ), mock.patch.object(ai_node, "api_healthy", return_value=True), mock.patch.object(
+            ai_node.shutil, "which", side_effect=installed
+        ):
+            data = ai_node.diagnostic()
+
+        self.assertFalse(data["inference"]["localhostOnly"])
+        self.assertIn(
+            "Lemonade API is exposed on a wildcard network address", data["failures"]
+        )
 
 
 if __name__ == "__main__":

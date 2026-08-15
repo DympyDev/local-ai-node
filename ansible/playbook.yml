@@ -13,5 +13,7 @@
       tags: [amd, amd_host]
     - role: memory
       tags: [memory]
+    - role: lemonade
+      tags: [lemonade, inference]
     - role: doctor
       tags: [doctor]

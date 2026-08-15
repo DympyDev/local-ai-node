@@ -32,10 +32,15 @@ The balanced default targets 75% of nominal installed RAM (96 GiB on a 128 GiB
 machine). A changed setting exits with code `4` until rebooted; `--reboot`
 allows the bootstrap to perform that reboot explicitly.
 
-Lemonade, backend installation, and dual-boot integration are not installed
-yet. `ai-node doctor` intentionally reports those missing readiness
-requirements. If group membership changes, log out and back in before running
-GPU tools manually.
+Lemonade Server is installed from its official stable Ubuntu PPA, constrained
+to the validated `11.x` release series, enabled as the system `lemond` service,
+and explicitly bound to `127.0.0.1:13305`. Setup verifies both the liveness and
+models endpoints and refuses a wildcard listener.
+
+Backend installation and dual-boot integration are not installed yet.
+`ai-node doctor` intentionally reports those missing readiness requirements.
+If group membership changes, log out and back in before running GPU tools
+manually.
 
 ## Run locally
 

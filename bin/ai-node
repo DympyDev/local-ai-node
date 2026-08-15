@@ -162,11 +162,13 @@ def current_groups() -> set[str]:
 
 def api_healthy(url: str) -> bool:
     try:
-        request = Request(url, headers={"User-Agent": "ai-node-doctor/0.1"})
+        request = Request(
+            f"{url.rstrip('/')}/live", headers={"User-Agent": "ai-node-doctor/0.1"}
+        )
         with urlopen(request, timeout=2) as response:
-            return 200 <= response.status < 500
+            return 200 <= response.status < 300
     except HTTPError as error:
-        return error.code < 500
+        return False
     except (URLError, OSError, ValueError):
         return False
 
@@ -181,9 +183,15 @@ def diagnostic() -> dict[str, Any]:
     vulkan_output = command_output(["vulkaninfo", "--summary"], timeout=15)
     rocm_output = command_output(["rocminfo"], timeout=10)
     gpu = amd_gpu()
-    lemonade_installed = bool(shutil.which("lemonade-server") or shutil.which("lemonade"))
+    lemonade_installed = bool(shutil.which("lemond") and shutil.which("lemonade"))
     api_url = str(config.get("apiUrl", DEFAULT_CONFIG["apiUrl"]))
     api_ok = api_healthy(api_url)
+    lemonade_service = command_output(["systemctl", "is-active", "lemond"]).strip() == "active"
+    lemonade_version = command_output(["lemonade", "--version"]) if lemonade_installed else None
+    listener_output = command_output(["ss", "-H", "-ltn"])
+    unsafe_listener = bool(
+        re.search(r"(?:0\.0\.0\.0|\[?::\]?|\*):13305\s", listener_output, re.MULTILINE)
+    )
     memory_state = load_json("/var/lib/local-ai-node/memory.json")
     reboot_reasons = sorted(
         path.name for path in rooted("/var/lib/local-ai-node/reboot-required.d").glob("*")
@@ -208,8 +216,12 @@ def diagnostic() -> dict[str, Any]:
         failures.append("Vulkan AMD device validation failed")
     if not lemonade_installed:
         failures.append("Lemonade Server not installed")
+    if not lemonade_service:
+        failures.append("Lemonade service is not running")
     if not api_ok:
         failures.append("Lemonade API is not healthy")
+    if unsafe_listener:
+        failures.append("Lemonade API is exposed on a wildcard network address")
     failures.append("hardware-accelerated inference backend validation is not implemented yet")
     if not rooted("/dev/kfd").exists():
         warnings.append("/dev/kfd is unavailable")
@@ -258,8 +270,11 @@ def diagnostic() -> dict[str, Any]:
         },
         "inference": {
             "lemonadeInstalled": lemonade_installed,
+            "lemonadeVersion": lemonade_version,
+            "serviceRunning": lemonade_service,
             "apiUrl": api_url,
             "apiHealthy": api_ok,
+            "localhostOnly": not unsafe_listener,
             "defaultBackend": None,
             "rocmBackendHealthy": False,
             "vulkanBackendHealthy": False,
@@ -314,8 +329,10 @@ def print_doctor(data: dict[str, Any]) -> None:
     print(f"  Pending reboot      {display_value(memory['pendingReboot'])}")
     print("Inference")
     print(f"  Lemonade            {display_value(inference['lemonadeInstalled'])}")
+    print(f"  Service             {display_value(inference['serviceRunning'])}")
     print(f"  API                 {inference['apiUrl']}")
     print(f"  API health          {display_value(inference['apiHealthy'])}")
+    print(f"  Localhost only      {display_value(inference['localhostOnly'])}")
     if data["warnings"]:
         print("Warnings")
         for warning in data["warnings"]:

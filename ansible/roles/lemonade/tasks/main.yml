@@ -1,0 +1,126 @@
+---
+- name: Constrain Lemonade to the validated major release
+  ansible.builtin.template:
+    src: apt-preferences.j2
+    dest: /etc/apt/preferences.d/local-ai-node-lemonade
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable the official Lemonade stable PPA
+  ansible.builtin.apt_repository:
+    repo: "{{ ai_node_lemonade_ppa }}"
+    state: present
+    update_cache: true
+
+- name: Install Lemonade Server
+  ansible.builtin.apt:
+    name: lemonade-server
+    state: latest
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Query installed Lemonade version
+  ansible.builtin.command:
+    argv: [lemonade, --version]
+  register: ai_node_lemonade_version
+  changed_when: false
+
+- name: Require the validated Lemonade major release
+  ansible.builtin.assert:
+    that:
+      - >-
+        ai_node_lemonade_version.stdout is
+        regex('(?i)lemonade(?: version)?\\s+v?' ~ ai_node_lemonade_major_version ~ '\\.')
+    fail_msg: >-
+      Installed Lemonade does not match validated major release
+      {{ ai_node_lemonade_major_version }}.x: {{ ai_node_lemonade_version.stdout }}
+
+- name: Enable and start Lemonade Server
+  ansible.builtin.systemd_service:
+    name: lemond
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Wait for Lemonade to create its configuration
+  ansible.builtin.wait_for:
+    path: /var/lib/lemonade/.cache/lemonade/config.json
+    timeout: 30
+
+- name: Read Lemonade configuration
+  ansible.builtin.slurp:
+    path: /var/lib/lemonade/.cache/lemonade/config.json
+  register: ai_node_lemonade_config_file
+
+- name: Parse Lemonade configuration
+  ansible.builtin.set_fact:
+    ai_node_lemonade_config: >-
+      {{ ai_node_lemonade_config_file.content | b64decode | from_json }}
+
+- name: Enforce localhost-only Lemonade configuration
+  ansible.builtin.command:
+    argv:
+      - lemonade
+      - config
+      - set
+      - host=127.0.0.1
+      - port=13305
+      - no_broadcast=true
+  when: >-
+    ai_node_lemonade_config.host | default('localhost') != '127.0.0.1' or
+    ai_node_lemonade_config.port | default(13305) | int != 13305 or
+    not (ai_node_lemonade_config.no_broadcast | default(false) | bool)
+
+- name: Ensure Lemonade service is running after configuration
+  ansible.builtin.systemd_service:
+    name: lemond
+    state: started
+
+- name: Wait for the localhost Lemonade endpoint
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 13305
+    timeout: 60
+
+- name: Verify Lemonade liveness endpoint
+  ansible.builtin.uri:
+    url: "{{ ai_node_api_url }}/live"
+    method: GET
+    status_code: 200
+    return_content: true
+  register: ai_node_lemonade_live
+  retries: 5
+  delay: 2
+  until: ai_node_lemonade_live.status == 200
+
+- name: Verify Lemonade models API
+  ansible.builtin.uri:
+    url: "{{ ai_node_api_url }}/api/v1/models"
+    method: GET
+    status_code: 200
+    return_content: true
+  register: ai_node_lemonade_models
+
+- name: Inspect TCP listeners
+  ansible.builtin.command:
+    argv: [ss, -H, -ltn]
+  register: ai_node_tcp_listeners
+  changed_when: false
+
+- name: Reject non-loopback Lemonade listeners
+  ansible.builtin.assert:
+    that:
+      - ai_node_tcp_listeners.stdout is not regex('(?m)^(?:LISTEN\\s+)?[^\\n]*(?:0\\.0\\.0\\.0|\\[?::\\]?|\\*):13305\\s')
+    fail_msg: >-
+      Lemonade is listening on a wildcard address at port 13305. Local AI Node
+      refuses unauthenticated LAN exposure; inspect lemond configuration.
+
+- name: Persist Lemonade status
+  ansible.builtin.template:
+    src: status.json.j2
+    dest: "{{ ai_node_state_dir }}/lemonade.json"
+    owner: root
+    group: root
+    mode: "0644"
