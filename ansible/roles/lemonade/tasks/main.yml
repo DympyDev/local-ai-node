@@ -77,6 +77,10 @@
       - host=127.0.0.1
       - port=13305
       - no_broadcast=true
+  become_user: lemonade
+  environment:
+    HOME: /var/lib/lemonade
+  register: ai_node_lemonade_config_change
   when: >-
     ai_node_lemonade_config.host | default('localhost') != '127.0.0.1' or
     ai_node_lemonade_config.port | default(13305) | int != 13305 or
@@ -85,7 +89,10 @@
 - name: Ensure Lemonade service is running after configuration
   ansible.builtin.systemd_service:
     name: lemond
-    state: started
+    state: >-
+      {{ 'restarted'
+         if ai_node_lemonade_config_change is changed
+         else 'started' }}
 
 - name: Wait for the localhost Lemonade endpoint
   ansible.builtin.wait_for:

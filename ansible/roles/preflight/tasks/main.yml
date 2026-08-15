@@ -14,6 +14,26 @@
     path: /sys/firmware/efi
   register: ai_node_uefi
 
+- name: Detect the supported Ubuntu Desktop installation
+  ansible.builtin.command:
+    argv:
+      - dpkg-query
+      - --show
+      - --showformat=${db:Status-Abbrev}
+      - ubuntu-desktop-minimal
+  register: ai_node_ubuntu_desktop
+  changed_when: false
+  failed_when: false
+
+- name: Require Ubuntu Desktop
+  ansible.builtin.assert:
+    that:
+      - ai_node_ubuntu_desktop.stdout is regex('^ii')
+    fail_msg: >-
+      Local AI Node v0.1 supports Ubuntu 24.04 LTS Desktop. The
+      ubuntu-desktop-minimal package is not installed, so this host appears to
+      be a Server or custom/minimal installation.
+
 - name: Require UEFI firmware mode
   ansible.builtin.assert:
     that:
@@ -30,3 +50,4 @@
       - "CPU: {{ ansible_facts.processor | default([]) | last | default('unknown') }}"
       - "RAM: {{ (ansible_facts.memtotal_mb / 1024) | round(1) }} GiB"
       - "Firmware: {{ 'UEFI' if ai_node_uefi.stat.exists else 'legacy or undetected' }}"
+      - "Desktop: Ubuntu Desktop"

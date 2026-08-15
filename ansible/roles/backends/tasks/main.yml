@@ -80,6 +80,9 @@
       - pull
       - "{{ ai_node_smoke_model }}"
     creates: "{{ ai_node_smoke_model_cache }}"
+  become_user: lemonade
+  environment:
+    HOME: /var/lib/lemonade
 
 - name: Load smoke-test model with ROCm
   ansible.builtin.uri:
@@ -129,7 +132,7 @@
     status_code: 200
     timeout: 60
   failed_when: false
-  when: ai_node_rocm_load.status | default(0) | int == 200
+  when: ai_node_rocm_installed | bool
 
 - name: Load smoke-test model with Vulkan
   ansible.builtin.uri:
@@ -219,9 +222,29 @@
       - config
       - set
       - "llamacpp.backend={{ ai_node_default_backend }}"
+  become_user: lemonade
+  environment:
+    HOME: /var/lib/lemonade
+  register: ai_node_backend_config_change
   when: >-
     ai_node_backend_config.llamacpp.backend | default('auto') !=
     ai_node_default_backend
+
+- name: Restart Lemonade after changing the preferred backend
+  ansible.builtin.systemd_service:
+    name: lemond
+    state: restarted
+  when: ai_node_backend_config_change is changed
+
+- name: Wait for Lemonade after backend configuration
+  ansible.builtin.uri:
+    url: "{{ ai_node_api_url }}/live"
+    method: GET
+    status_code: 200
+  register: ai_node_backend_live
+  retries: 10
+  delay: 2
+  until: ai_node_backend_live.status == 200
 
 - name: Persist backend validation status
   ansible.builtin.template:
