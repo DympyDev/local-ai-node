@@ -213,6 +213,43 @@ class AiNodeTests(unittest.TestCase):
         self.assertEqual("llamacpp-rocm", data["inference"]["defaultBackend"])
         self.assertNotIn("no validated hardware-accelerated inference backend", data["failures"])
 
+    def test_vulkan_inference_is_required_even_when_rocm_is_healthy(self):
+        temporary, root = self.make_root()
+        self.addCleanup(temporary.cleanup)
+        (root / "dev/dri/renderD128").touch()
+        state_dir = root / "var/lib/local-ai-node"
+        state_dir.mkdir(parents=True)
+        (state_dir / "backends.json").write_text(
+            json.dumps(
+                {
+                    "defaultBackend": "llamacpp-rocm",
+                    "rocmHealthy": True,
+                    "vulkanHealthy": False,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        def output(argv, timeout=5):
+            outputs = {
+                "lspci": "03:00.0 VGA compatible controller: AMD Radeon 8060S",
+                "vulkaninfo": "GPU0: AMD Radeon 8060S",
+                "systemctl": "active",
+                "ss": "LISTEN 0 4096 127.0.0.1:13305 0.0.0.0:*",
+                "lemonade": "lemonade version 11.6.0",
+            }
+            return outputs.get(argv[0], "")
+
+        with mock.patch.dict("os.environ", {"AI_NODE_ROOT": str(root)}, clear=False), mock.patch.object(
+            ai_node, "command_output", side_effect=output
+        ), mock.patch.object(ai_node, "api_healthy", return_value=True), mock.patch.object(
+            ai_node, "current_groups", return_value={"render", "video"}
+        ), mock.patch.object(ai_node.shutil, "which", return_value="/usr/bin/tool"):
+            data = ai_node.diagnostic()
+
+        self.assertFalse(data["ready"])
+        self.assertIn("Vulkan inference fallback failed validation", data["failures"])
+
     def test_boot_detection_proves_separate_physical_disks(self):
         temporary, root = self.make_root()
         self.addCleanup(temporary.cleanup)

@@ -192,13 +192,13 @@
          (ai_node_vulkan_chat.status | default(0) | int == 200) and
          (ai_node_vulkan_chat.json.choices | default([]) | length > 0) }}
 
-- name: Require a healthy hardware-accelerated backend
+- name: Require a healthy Vulkan inference fallback
   ansible.builtin.assert:
     that:
-      - ai_node_rocm_healthy | bool or ai_node_vulkan_healthy | bool
+      - ai_node_vulkan_healthy | bool
     fail_msg: >-
-      Neither ROCm nor Vulkan completed a real inference request with
-      {{ ai_node_smoke_model }}. Review lemond logs and GPU device access.
+      The required Vulkan fallback did not complete a real inference request
+      with {{ ai_node_smoke_model }}. Review lemond logs and GPU device access.
 
 - name: Select preferred healthy backend
   ansible.builtin.set_fact:

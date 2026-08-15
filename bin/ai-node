@@ -323,6 +323,8 @@ def diagnostic() -> dict[str, Any]:
         failures.append("Lemonade API is exposed on a wildcard network address")
     rocm_backend_healthy = backend_state.get("rocmHealthy") is True
     vulkan_backend_healthy = backend_state.get("vulkanHealthy") is True
+    if not vulkan_backend_healthy:
+        failures.append("Vulkan inference fallback failed validation")
     if not (rocm_backend_healthy or vulkan_backend_healthy):
         failures.append("no validated hardware-accelerated inference backend")
     if memory_profile != "system" and memory_target is None:
