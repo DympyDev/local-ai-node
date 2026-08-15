@@ -111,6 +111,7 @@ milestone plan.
 Additional documentation:
 
 - [Ubuntu installation](docs/install-ubuntu.md)
+- [Framework acceptance run](docs/acceptance.md)
 - [Two-drive dual boot](docs/install-dualboot.md)
 - [Architecture](docs/architecture.md)
 - [Troubleshooting](docs/troubleshooting.md)

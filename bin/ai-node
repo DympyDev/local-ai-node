@@ -442,7 +442,7 @@ def print_doctor(data: dict[str, Any]) -> None:
     inference = data["inference"]
     memory = data["memory"]
     boot = data["boot"]
-    print(f"Local AI Node {data['version']}")
+    print(f"Local AI Node v{data['version']}")
     print("=" * 48)
     print("System")
     print(f"  OS                  {system['os']}")
@@ -548,7 +548,7 @@ def main(argv: list[str] | None = None) -> int:
             "READY WITH WARNINGS" if data["ready"] and data["warnings"] else
             "READY" if data["ready"] else "NOT READY"
         )
-        print(f"Local AI Node {data['version']}: {state}")
+        print(f"Local AI Node v{data['version']}: {state}")
         return exit_code(data)
     if args.command == "memory":
         if args.as_json:
