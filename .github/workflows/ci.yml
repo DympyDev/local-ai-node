@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ansible-core shellcheck
+
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests/unit -v
+
+      - name: Check bootstrap shell
+        run: |
+          bash -n bootstrap.sh
+          shellcheck bootstrap.sh
+
+      - name: Check Ansible playbook
+        run: >-
+          ansible-playbook --syntax-check
+          -i ansible/inventory.local.yml
+          ansible/playbook.yml
+
+      - name: Parse Windows PowerShell helpers
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'windows/prepare-dualboot.ps1'),
+            [ref]$null,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors) { throw ($errors | Out-String) }
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'windows/doctor.ps1'),
+            [ref]$null,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors) { throw ($errors | Out-String) }
