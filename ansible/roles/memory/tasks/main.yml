@@ -52,6 +52,7 @@
     PIPX_HOME: /opt/pipx
     PIPX_BIN_DIR: /usr/local/bin
     PIPX_MAN_DIR: /usr/local/share/man
+  changed_when: true
   when:
     - ai_node_memory_profile != 'system'
     - >-
@@ -120,6 +121,7 @@
       - "{{ ai_node_memory_target_gib }}"
     stdin: "n\n"
   register: ai_node_memory_set
+  changed_when: true
   when:
     - ai_node_memory_profile != 'system'
     - not (ai_node_memory_config_matches | bool)
@@ -140,6 +142,7 @@
     argv: [/usr/local/bin/amd-ttm, --clear]
     stdin: "n\n"
   register: ai_node_memory_clear
+  changed_when: true
   when:
     - ai_node_memory_profile == 'system'
     - ai_node_memory_owned.stat.exists

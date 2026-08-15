@@ -72,6 +72,7 @@
 - name: Regenerate GRUB configuration
   ansible.builtin.command:
     argv: [update-grub]
+  changed_when: true
   when: >-
     (ai_node_os_prober_package.changed | default(false)) or
     (ai_node_grub_config.changed | default(false)) or

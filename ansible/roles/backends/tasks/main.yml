@@ -215,6 +215,12 @@
     ai_node_backend_config: >-
       {{ ai_node_backend_config_file.content | b64decode | from_json }}
 
+- name: Determine whether the preferred backend needs an update
+  ansible.builtin.set_fact:
+    ai_node_backend_config_needs_change: >-
+      {{ ai_node_backend_config.llamacpp.backend | default('auto') !=
+         ai_node_default_backend }}
+
 - name: Configure the preferred healthy backend
   ansible.builtin.command:
     argv:
@@ -225,16 +231,14 @@
   become_user: lemonade
   environment:
     HOME: /var/lib/lemonade
-  register: ai_node_backend_config_change
-  when: >-
-    ai_node_backend_config.llamacpp.backend | default('auto') !=
-    ai_node_default_backend
+  changed_when: true
+  when: ai_node_backend_config_needs_change | bool
 
 - name: Restart Lemonade after changing the preferred backend
   ansible.builtin.systemd_service:
     name: lemond
     state: restarted
-  when: ai_node_backend_config_change is changed
+  when: ai_node_backend_config_needs_change | bool
 
 - name: Wait for Lemonade after backend configuration
   ansible.builtin.uri:

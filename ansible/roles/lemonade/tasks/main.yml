@@ -15,8 +15,8 @@
 
 - name: Install Lemonade Server
   ansible.builtin.apt:
-    name: lemonade-server
-    state: latest
+    name: "lemonade-server={{ ai_node_lemonade_major_version }}.*"
+    state: present
     install_recommends: false
     update_cache: true
     cache_valid_time: 3600
@@ -68,6 +68,13 @@
     ai_node_lemonade_config: >-
       {{ ai_node_lemonade_config_file.content | b64decode | from_json }}
 
+- name: Determine whether Lemonade network configuration needs an update
+  ansible.builtin.set_fact:
+    ai_node_lemonade_config_needs_change: >-
+      {{ ai_node_lemonade_config.host | default('localhost') != '127.0.0.1' or
+         ai_node_lemonade_config.port | default(13305) | int != 13305 or
+         not (ai_node_lemonade_config.no_broadcast | default(false) | bool) }}
+
 - name: Enforce localhost-only Lemonade configuration
   ansible.builtin.command:
     argv:
@@ -80,18 +87,15 @@
   become_user: lemonade
   environment:
     HOME: /var/lib/lemonade
-  register: ai_node_lemonade_config_change
-  when: >-
-    ai_node_lemonade_config.host | default('localhost') != '127.0.0.1' or
-    ai_node_lemonade_config.port | default(13305) | int != 13305 or
-    not (ai_node_lemonade_config.no_broadcast | default(false) | bool)
+  changed_when: true
+  when: ai_node_lemonade_config_needs_change | bool
 
 - name: Ensure Lemonade service is running after configuration
   ansible.builtin.systemd_service:
     name: lemond
     state: >-
       {{ 'restarted'
-         if ai_node_lemonade_config_change is changed
+         if ai_node_lemonade_config_needs_change | bool
          else 'started' }}
 
 - name: Wait for the localhost Lemonade endpoint
