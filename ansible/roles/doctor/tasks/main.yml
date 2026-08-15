@@ -1,7 +1,13 @@
 ---
 - name: Run initial diagnostics
   ansible.builtin.command:
-    argv: [/usr/local/bin/ai-node, doctor]
+    argv:
+      - runuser
+      - --user
+      - "{{ ai_node_user }}"
+      - --
+      - /usr/local/bin/ai-node
+      - doctor
   register: ai_node_doctor
   changed_when: false
   failed_when: false

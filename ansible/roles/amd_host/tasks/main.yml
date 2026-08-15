@@ -61,6 +61,18 @@
       - "{{ ai_node_render_devices.files[0].path }}"
   changed_when: false
 
+- name: Verify render-device write access as the invoking user
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - --user
+      - "{{ ai_node_user }}"
+      - --
+      - test
+      - -w
+      - "{{ ai_node_render_devices.files[0].path }}"
+  changed_when: false
+
 - name: Query Vulkan devices as the invoking user
   ansible.builtin.command:
     argv:

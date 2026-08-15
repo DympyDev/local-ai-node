@@ -36,6 +36,7 @@ DEFAULT_CONFIG = {
     "memoryProfile": "system",
     "bootMode": "auto",
     "apiUrl": "http://127.0.0.1:13305",
+    "lemonadeMajorVersion": "11",
 }
 
 
@@ -256,6 +257,9 @@ def diagnostic() -> dict[str, Any]:
     version_id = release.get("VERSION_ID", "")
     supported_os = release.get("ID") == "ubuntu" and version_id == "24.04"
     render_devices = sorted(glob.glob(str(rooted("/dev/dri/render*"))))
+    accessible_render_devices = [
+        path for path in render_devices if os.access(path, os.R_OK | os.W_OK)
+    ]
     groups = current_groups()
     vulkan_output = command_output(["vulkaninfo", "--summary"], timeout=15)
     rocm_output = command_output(["rocminfo"], timeout=10)
@@ -265,6 +269,7 @@ def diagnostic() -> dict[str, Any]:
     api_ok = api_healthy(api_url)
     lemonade_service = command_output(["systemctl", "is-active", "lemond"]).strip() == "active"
     lemonade_version = command_output(["lemonade", "--version"]) if lemonade_installed else None
+    expected_lemonade_major = str(config.get("lemonadeMajorVersion", "11"))
     listener_output = command_output(["ss", "-H", "-ltn"])
     unsafe_listener = bool(
         re.search(r"(?:0\.0\.0\.0|\[?::\]?|\*):13305\s", listener_output, re.MULTILINE)
@@ -277,6 +282,13 @@ def diagnostic() -> dict[str, Any]:
         if path.is_file()
     )
     pending_reboot = bool(reboot_reasons)
+    secure_boot = secure_boot_state()
+    tpm_available = rooted("/dev/tpmrm0").exists() or rooted("/dev/tpm0").exists()
+    memory_profile = memory_state.get("profile", config.get("memoryProfile"))
+    memory_target = memory_state.get("targetGiB")
+    memory_active = active_ttm_gib()
+    memory_tool_version = command_output(["amd-ttm", "--version"])
+    memory_tool_available = bool(shutil.which("amd-ttm"))
 
     failures = []
     warnings = []
@@ -288,6 +300,8 @@ def diagnostic() -> dict[str, Any]:
         failures.append("AMD GPU not detected")
     if not render_devices:
         failures.append("DRM render device not detected")
+    elif not accessible_render_devices:
+        failures.append("current user cannot access a DRM render device")
     vulkan_healthy = bool(
         vulkan_output and re.search(r"(amd|radeon)", vulkan_output, re.IGNORECASE)
     )
@@ -295,6 +309,12 @@ def diagnostic() -> dict[str, Any]:
         failures.append("Vulkan AMD device validation failed")
     if not lemonade_installed:
         failures.append("Lemonade Server not installed")
+    elif not re.search(
+        rf"(?:^|\s)v?{re.escape(expected_lemonade_major)}\.",
+        lemonade_version or "",
+        re.IGNORECASE,
+    ):
+        failures.append("installed Lemonade major version is not validated")
     if not lemonade_service:
         failures.append("Lemonade service is not running")
     if not api_ok:
@@ -305,14 +325,30 @@ def diagnostic() -> dict[str, Any]:
     vulkan_backend_healthy = backend_state.get("vulkanHealthy") is True
     if not (rocm_backend_healthy or vulkan_backend_healthy):
         failures.append("no validated hardware-accelerated inference backend")
+    if memory_profile != "system" and memory_target is None:
+        failures.append("memory profile has not been configured")
+    if memory_profile != "system" and not memory_tool_available:
+        failures.append("amd-ttm memory helper is unavailable")
+    if (
+        memory_target is not None
+        and not pending_reboot
+        and (memory_active is None or abs(float(memory_target) - memory_active) > 0.1)
+    ):
+        failures.append("active TTM limit does not match configured target")
     if not rooted("/dev/kfd").exists():
         warnings.append("/dev/kfd is unavailable")
+    elif not os.access(rooted("/dev/kfd"), os.R_OK | os.W_OK):
+        warnings.append("current user cannot access /dev/kfd")
     if "render" not in groups:
         warnings.append("current user is not in the render group")
     if "video" not in groups:
         warnings.append("current user is not in the video group")
     if not rocm_backend_healthy:
         warnings.append("ROCm backend is unavailable or failed validation")
+    if secure_boot is False:
+        warnings.append("Secure Boot is disabled")
+    if not tpm_available:
+        warnings.append("TPM device is unavailable")
     if boot.get("windowsDetected") and boot.get("separatePhysicalDisks") is False:
         warnings.append("single-drive Windows dual boot is outside v0.1 scope")
     elif boot.get("windowsDetected") and boot.get("separatePhysicalDisks") is None:
@@ -335,8 +371,8 @@ def diagnostic() -> dict[str, Any]:
             "supported": supported_os,
             "kernel": platform.release(),
             "firmware": "UEFI" if rooted("/sys/firmware/efi").exists() else "legacy-or-unknown",
-            "secureBoot": secure_boot_state(),
-            "tpmAvailable": rooted("/dev/tpmrm0").exists() or rooted("/dev/tpm0").exists(),
+            "secureBoot": secure_boot,
+            "tpmAvailable": tpm_available,
         },
         "hardware": {
             "cpu": cpu_model(),
@@ -347,16 +383,23 @@ def diagnostic() -> dict[str, Any]:
         "amd": {
             "kfdAvailable": rooted("/dev/kfd").exists(),
             "renderDevices": [Path(path).name for path in render_devices],
+            "accessibleRenderDevices": [
+                Path(path).name for path in accessible_render_devices
+            ],
+            "kfdAccessible": rooted("/dev/kfd").exists()
+            and os.access(rooted("/dev/kfd"), os.R_OK | os.W_OK),
             "videoGroup": "video" in groups,
             "renderGroup": "render" in groups,
             "vulkanHealthy": vulkan_healthy,
             "rocmHealthy": rocm_backend_healthy or bool(rocm_output and "agent" in rocm_output.lower()),
         },
         "memory": {
-            "profile": memory_state.get("profile", config.get("memoryProfile")),
-            "targetGiB": memory_state.get("targetGiB"),
-            "activeGiB": active_ttm_gib(),
+            "profile": memory_profile,
+            "targetGiB": memory_target,
+            "activeGiB": memory_active,
             "managed": memory_state.get("managed", False),
+            "toolAvailable": memory_tool_available,
+            "toolVersion": memory_tool_version or None,
             "pendingReboot": pending_reboot,
             "rebootReasons": reboot_reasons,
         },
@@ -403,15 +446,22 @@ def print_doctor(data: dict[str, Any]) -> None:
     print(f"  OS                  {system['os']}")
     print(f"  Kernel              {system['kernel']}")
     print(f"  Firmware            {system['firmware']}")
-    print(f"  Secure Boot         {display_value(system['secureBoot'])}")
+    secure_boot = (
+        "enabled" if system["secureBoot"] is True else
+        "disabled" if system["secureBoot"] is False else "unknown"
+    )
+    print(f"  Secure Boot         {secure_boot}")
+    print(f"  TPM                 {display_value(system['tpmAvailable'])}")
     print("Hardware")
     print(f"  CPU                 {hardware['cpu']}")
     print(f"  RAM                 {display_value(hardware['memoryGiB'])} GiB")
     print(f"  GPU                 {display_value(hardware['gpu'])}")
     print(f"  GPU architecture    {display_value(hardware['architecture'])}")
     print("AMD")
-    print(f"  /dev/kfd            {display_value(amd['kfdAvailable'])}")
-    print(f"  render device       {display_value(bool(amd['renderDevices']))}")
+    print(f"  /dev/kfd            {display_value(amd['kfdAccessible'])}")
+    print(f"  render device       {display_value(bool(amd['accessibleRenderDevices']))}")
+    print(f"  video group         {display_value(amd['videoGroup'])}")
+    print(f"  render group        {display_value(amd['renderGroup'])}")
     print(f"  Vulkan              {display_value(amd['vulkanHealthy'])}")
     print(f"  ROCm                {display_value(amd['rocmHealthy'])}")
     print("Memory")
@@ -443,7 +493,10 @@ def print_doctor(data: dict[str, Any]) -> None:
         print("Failures")
         for failure in data["failures"]:
             print(f"  - {failure}")
-    overall = "READY" if data["ready"] else "NOT READY"
+    overall = (
+        "READY WITH WARNINGS" if data["ready"] and data["warnings"] else
+        "READY" if data["ready"] else "NOT READY"
+    )
     print("Overall")
     print(f"  {overall}")
 
@@ -468,6 +521,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("status", help="show a compact readiness status")
     memory = subparsers.add_parser("memory", help="show memory configuration")
     memory.add_argument("action", choices=["status"])
+    memory.add_argument("--json", action="store_true", dest="as_json")
     boot = subparsers.add_parser("boot", help="show boot configuration")
     boot.add_argument("action", choices=["status"])
     boot.add_argument("--json", action="store_true", dest="as_json")
@@ -488,11 +542,22 @@ def main(argv: list[str] | None = None) -> int:
             print_doctor(data)
         return exit_code(data)
     if args.command == "status":
-        state = "READY" if data["ready"] else "NOT READY"
+        state = (
+            "READY WITH WARNINGS" if data["ready"] and data["warnings"] else
+            "READY" if data["ready"] else "NOT READY"
+        )
         print(f"Local AI Node {data['version']}: {state}")
-        return EXIT_READY
+        return exit_code(data)
     if args.command == "memory":
-        print(json.dumps(data["memory"], indent=2, sort_keys=True))
+        if args.as_json:
+            print(json.dumps(data["memory"], indent=2, sort_keys=True))
+        else:
+            memory = data["memory"]
+            print(f"Profile: {memory['profile']}")
+            print(f"Target: {display_value(memory['targetGiB'])} GiB")
+            print(f"Active: {display_value(memory['activeGiB'])} GiB")
+            print(f"Managed: {display_value(memory['managed'])}")
+            print(f"Pending reboot: {display_value(memory['pendingReboot'])}")
         return EXIT_READY
     if args.command == "boot":
         if args.as_json:

@@ -9,29 +9,20 @@
       Memory profile must be balanced, large, maximum, system, or a positive
       integer GiB value; received {{ ai_node_memory_profile }}.
 
-- name: Calculate nominal installed memory
+- name: Read visible system memory
   ansible.builtin.set_fact:
     ai_node_memory_total_gib: "{{ (ansible_facts.memtotal_mb / 1024) | float }}"
-    ai_node_memory_nominal_gib: >-
-      {{ ((((ansible_facts.memtotal_mb / 1024) / 8) |
-            round(0, 'ceil') | int) * 8) | int }}
 
-- name: Calculate requested TTM target
+- name: Calculate requested memory plan
   ansible.builtin.set_fact:
-    ai_node_memory_target_gib: >-
-      {%- if ai_node_memory_profile == 'balanced' -%}
-      {{ (ai_node_memory_nominal_gib | int * 0.75) | round(0, 'floor') | int }}
-      {%- elif ai_node_memory_profile == 'large' -%}
-      {{ (ai_node_memory_nominal_gib | int * 0.90) | round(0, 'floor') | int }}
-      {%- elif ai_node_memory_profile == 'maximum' -%}
-      {{ ai_node_memory_nominal_gib | int -
-         ([8, (ai_node_memory_nominal_gib | int * 0.10) |
-          round(0, 'ceil') | int] | max) }}
-      {%- elif ai_node_memory_profile == 'system' -%}
-      0
-      {%- else -%}
-      {{ ai_node_memory_profile | int }}
-      {%- endif -%}
+    ai_node_memory_plan: >-
+      {{ ai_node_memory_total_gib |
+         ai_node_memory_plan(ai_node_memory_profile) }}
+
+- name: Record requested TTM target
+  ansible.builtin.set_fact:
+    ai_node_memory_nominal_gib: "{{ ai_node_memory_plan.nominalGiB }}"
+    ai_node_memory_target_gib: "{{ ai_node_memory_plan.targetGiB | default(0, true) }}"
 
 - name: Validate custom memory target against available RAM
   ansible.builtin.assert:
