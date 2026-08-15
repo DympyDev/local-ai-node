@@ -37,10 +37,14 @@ to the validated `11.x` release series, enabled as the system `lemond` service,
 and explicitly bound to `127.0.0.1:13305`. Setup verifies both the liveness and
 models endpoints and refuses a wildcard listener.
 
-Backend installation and dual-boot integration are not installed yet.
-`ai-node doctor` intentionally reports those missing readiness requirements.
-If group membership changes, log out and back in before running GPU tools
-manually.
+Lemonade installs both ROCm and Vulkan llama.cpp backends. Setup downloads the
+0.38 GB `Qwen3-0.6B-GGUF` model and performs a real load and chat completion on
+each installed backend. ROCm is selected when that execution succeeds;
+otherwise a healthy Vulkan backend becomes the default and ROCm is reported as
+a warning.
+
+Dual-boot integration is not installed yet. If group membership changes, log
+out and back in before running GPU tools manually.
 
 ## Run locally
 

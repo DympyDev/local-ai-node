@@ -193,6 +193,7 @@ def diagnostic() -> dict[str, Any]:
         re.search(r"(?:0\.0\.0\.0|\[?::\]?|\*):13305\s", listener_output, re.MULTILINE)
     )
     memory_state = load_json("/var/lib/local-ai-node/memory.json")
+    backend_state = load_json("/var/lib/local-ai-node/backends.json")
     reboot_reasons = sorted(
         path.name for path in rooted("/var/lib/local-ai-node/reboot-required.d").glob("*")
         if path.is_file()
@@ -222,15 +223,18 @@ def diagnostic() -> dict[str, Any]:
         failures.append("Lemonade API is not healthy")
     if unsafe_listener:
         failures.append("Lemonade API is exposed on a wildcard network address")
-    failures.append("hardware-accelerated inference backend validation is not implemented yet")
+    rocm_backend_healthy = backend_state.get("rocmHealthy") is True
+    vulkan_backend_healthy = backend_state.get("vulkanHealthy") is True
+    if not (rocm_backend_healthy or vulkan_backend_healthy):
+        failures.append("no validated hardware-accelerated inference backend")
     if not rooted("/dev/kfd").exists():
         warnings.append("/dev/kfd is unavailable")
     if "render" not in groups:
         warnings.append("current user is not in the render group")
     if "video" not in groups:
         warnings.append("current user is not in the video group")
-    if not rocm_output or "agent" not in rocm_output.lower():
-        warnings.append("ROCm runtime validation unavailable")
+    if not rocm_backend_healthy:
+        warnings.append("ROCm backend is unavailable or failed validation")
 
     ready = not failures and not pending_reboot
     return {
@@ -250,7 +254,7 @@ def diagnostic() -> dict[str, Any]:
             "cpu": cpu_model(),
             "memoryGiB": memory_gib(),
             "gpu": gpu,
-            "architecture": gpu_architecture(),
+            "architecture": backend_state.get("gpuArchitecture") or gpu_architecture(),
         },
         "amd": {
             "kfdAvailable": rooted("/dev/kfd").exists(),
@@ -258,7 +262,7 @@ def diagnostic() -> dict[str, Any]:
             "videoGroup": "video" in groups,
             "renderGroup": "render" in groups,
             "vulkanHealthy": vulkan_healthy,
-            "rocmHealthy": "ROCm runtime validation unavailable" not in warnings,
+            "rocmHealthy": rocm_backend_healthy or bool(rocm_output and "agent" in rocm_output.lower()),
         },
         "memory": {
             "profile": memory_state.get("profile", config.get("memoryProfile")),
@@ -275,9 +279,9 @@ def diagnostic() -> dict[str, Any]:
             "apiUrl": api_url,
             "apiHealthy": api_ok,
             "localhostOnly": not unsafe_listener,
-            "defaultBackend": None,
-            "rocmBackendHealthy": False,
-            "vulkanBackendHealthy": False,
+            "defaultBackend": backend_state.get("defaultBackend"),
+            "rocmBackendHealthy": rocm_backend_healthy,
+            "vulkanBackendHealthy": vulkan_backend_healthy,
         },
         "boot": {
             "mode": config.get("bootMode"),
@@ -333,6 +337,9 @@ def print_doctor(data: dict[str, Any]) -> None:
     print(f"  API                 {inference['apiUrl']}")
     print(f"  API health          {display_value(inference['apiHealthy'])}")
     print(f"  Localhost only      {display_value(inference['localhostOnly'])}")
+    print(f"  llama.cpp ROCm      {display_value(inference['rocmBackendHealthy'])}")
+    print(f"  llama.cpp Vulkan    {display_value(inference['vulkanBackendHealthy'])}")
+    print(f"  Default backend     {display_value(inference['defaultBackend'])}")
     if data["warnings"]:
         print("Warnings")
         for warning in data["warnings"]:

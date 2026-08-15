@@ -1,0 +1,11 @@
+{
+  "model": {{ ai_node_smoke_model | to_json }},
+  "defaultBackend": {{ ('llamacpp-' ~ ai_node_default_backend) | to_json }},
+  "rocmInstalled": {{ ai_node_rocm_installed | bool | lower }},
+  "rocmHealthy": {{ ai_node_rocm_healthy | bool | lower }},
+  "rocmVersion": {{ ai_node_backend_info_after.json.recipes.llamacpp.backends.rocm.version | default(none) | to_json }},
+  "vulkanInstalled": true,
+  "vulkanHealthy": {{ ai_node_vulkan_healthy | bool | lower }},
+  "vulkanVersion": {{ ai_node_backend_info_after.json.recipes.llamacpp.backends.vulkan.version | default(none) | to_json }},
+  "gpuArchitecture": {{ (ai_node_backend_info_after.json.devices.amd_gpu | default([]) | first | default({})).family | default(none) | to_json }}
+}

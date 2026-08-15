@@ -7,6 +7,9 @@ ai_node_api_url: "http://127.0.0.1:13305"
 ai_node_amd_debug_tools_version: "0.2.20"
 ai_node_lemonade_major_version: "11"
 ai_node_lemonade_ppa: "ppa:lemonade-team/stable"
+ai_node_smoke_model: Qwen3-0.6B-GGUF
+ai_node_smoke_model_cache: >-
+  /var/lib/lemonade/.cache/huggingface/hub/models--unsloth--Qwen3-0.6B-GGUF
 ai_node_user: >-
   {{ lookup('ansible.builtin.env', 'SUDO_USER') |
      default(lookup('ansible.builtin.env', 'USER'), true) }}

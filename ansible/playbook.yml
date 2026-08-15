@@ -15,5 +15,7 @@
       tags: [memory]
     - role: lemonade
       tags: [lemonade, inference]
+    - role: backends
+      tags: [backends, inference]
     - role: doctor
       tags: [doctor]

@@ -1,0 +1,240 @@
+---
+- name: Query Lemonade backend capabilities
+  ansible.builtin.uri:
+    url: "{{ ai_node_api_url }}/v1/system-info"
+    method: GET
+    status_code: 200
+    return_content: true
+  register: ai_node_backend_info
+
+- name: Require llama.cpp backend metadata
+  ansible.builtin.assert:
+    that:
+      - ai_node_backend_info.json.recipes.llamacpp is defined
+      - ai_node_backend_info.json.recipes.llamacpp.backends.vulkan is defined
+      - ai_node_backend_info.json.recipes.llamacpp.backends.rocm is defined
+    fail_msg: >-
+      Lemonade did not report the expected llama.cpp Vulkan and ROCm backend
+      metadata. No backend installation was attempted.
+
+- name: Install or update Vulkan llama.cpp backend
+  ansible.builtin.uri:
+    url: "{{ ai_node_api_url }}/v1/install"
+    method: POST
+    body_format: json
+    body:
+      recipe: llamacpp
+      backend: vulkan
+      stream: false
+    status_code: 200
+    return_content: true
+    timeout: 1800
+  when: >-
+    ai_node_backend_info.json.recipes.llamacpp.backends.vulkan.state != 'installed'
+
+- name: Attempt to install or update ROCm llama.cpp backend
+  ansible.builtin.uri:
+    url: "{{ ai_node_api_url }}/v1/install"
+    method: POST
+    body_format: json
+    body:
+      recipe: llamacpp
+      backend: rocm
+      stream: false
+    status_code: 200
+    return_content: true
+    timeout: 1800
+  register: ai_node_rocm_install
+  failed_when: false
+  when: >-
+    ai_node_backend_info.json.recipes.llamacpp.backends.rocm.state in
+    ['installable', 'update_required']
+
+- name: Refresh Lemonade backend state
+  ansible.builtin.uri:
+    url: "{{ ai_node_api_url }}/v1/system-info"
+    method: GET
+    status_code: 200
+    return_content: true
+  register: ai_node_backend_info_after
+
+- name: Require installed Vulkan fallback
+  ansible.builtin.assert:
+    that:
+      - >-
+        ai_node_backend_info_after.json.recipes.llamacpp.backends.vulkan.state ==
+        'installed'
+    fail_msg: >-
+      Lemonade could not install the required Vulkan llama.cpp fallback.
+
+- name: Record installed backend state
+  ansible.builtin.set_fact:
+    ai_node_rocm_installed: >-
+      {{ ai_node_backend_info_after.json.recipes.llamacpp.backends.rocm.state == 'installed' }}
+    ai_node_vulkan_installed: true
+
+- name: Download the small inference smoke-test model
+  ansible.builtin.command:
+    argv:
+      - lemonade
+      - pull
+      - "{{ ai_node_smoke_model }}"
+    creates: "{{ ai_node_smoke_model_cache }}"
+
+- name: Load smoke-test model with ROCm
+  ansible.builtin.uri:
+    url: "{{ ai_node_api_url }}/v1/load"
+    method: POST
+    body_format: json
+    body:
+      model_name: "{{ ai_node_smoke_model }}"
+      ctx_size: 1024
+      llamacpp_backend: rocm
+    status_code: 200
+    return_content: true
+    timeout: 600
+  register: ai_node_rocm_load
+  failed_when: false
+  when: ai_node_rocm_installed | bool
+
+- name: Run ROCm inference smoke test
+  ansible.builtin.uri:
+    url: "{{ ai_node_api_url }}/api/v1/chat/completions"
+    method: POST
+    body_format: json
+    body:
+      model: "{{ ai_node_smoke_model }}"
+      messages:
+        - role: user
+          content: "Reply with the single word ready."
+      max_tokens: 8
+      temperature: 0
+      stream: false
+    status_code: 200
+    return_content: true
+    timeout: 180
+  register: ai_node_rocm_chat
+  failed_when: false
+  when:
+    - ai_node_rocm_installed | bool
+    - ai_node_rocm_load.status | default(0) | int == 200
+
+- name: Unload ROCm smoke-test model
+  ansible.builtin.uri:
+    url: "{{ ai_node_api_url }}/v1/unload"
+    method: POST
+    body_format: json
+    body:
+      model_name: "{{ ai_node_smoke_model }}"
+    status_code: 200
+    timeout: 60
+  failed_when: false
+  when: ai_node_rocm_load.status | default(0) | int == 200
+
+- name: Load smoke-test model with Vulkan
+  ansible.builtin.uri:
+    url: "{{ ai_node_api_url }}/v1/load"
+    method: POST
+    body_format: json
+    body:
+      model_name: "{{ ai_node_smoke_model }}"
+      ctx_size: 1024
+      llamacpp_backend: vulkan
+    status_code: 200
+    return_content: true
+    timeout: 600
+  register: ai_node_vulkan_load
+  failed_when: false
+
+- name: Run Vulkan inference smoke test
+  ansible.builtin.uri:
+    url: "{{ ai_node_api_url }}/api/v1/chat/completions"
+    method: POST
+    body_format: json
+    body:
+      model: "{{ ai_node_smoke_model }}"
+      messages:
+        - role: user
+          content: "Reply with the single word ready."
+      max_tokens: 8
+      temperature: 0
+      stream: false
+    status_code: 200
+    return_content: true
+    timeout: 180
+  register: ai_node_vulkan_chat
+  failed_when: false
+  when: ai_node_vulkan_load.status | default(0) | int == 200
+
+- name: Unload Vulkan smoke-test model
+  ansible.builtin.uri:
+    url: "{{ ai_node_api_url }}/v1/unload"
+    method: POST
+    body_format: json
+    body:
+      model_name: "{{ ai_node_smoke_model }}"
+    status_code: 200
+    timeout: 60
+  failed_when: false
+  when: ai_node_vulkan_load.status | default(0) | int == 200
+
+- name: Evaluate backend smoke tests
+  ansible.builtin.set_fact:
+    ai_node_rocm_healthy: >-
+      {{ (ai_node_rocm_load.status | default(0) | int == 200) and
+         (ai_node_rocm_chat.status | default(0) | int == 200) and
+         (ai_node_rocm_chat.json.choices | default([]) | length > 0) }}
+    ai_node_vulkan_healthy: >-
+      {{ (ai_node_vulkan_load.status | default(0) | int == 200) and
+         (ai_node_vulkan_chat.status | default(0) | int == 200) and
+         (ai_node_vulkan_chat.json.choices | default([]) | length > 0) }}
+
+- name: Require a healthy hardware-accelerated backend
+  ansible.builtin.assert:
+    that:
+      - ai_node_rocm_healthy | bool or ai_node_vulkan_healthy | bool
+    fail_msg: >-
+      Neither ROCm nor Vulkan completed a real inference request with
+      {{ ai_node_smoke_model }}. Review lemond logs and GPU device access.
+
+- name: Select preferred healthy backend
+  ansible.builtin.set_fact:
+    ai_node_default_backend: >-
+      {{ 'rocm' if ai_node_rocm_healthy | bool else 'vulkan' }}
+
+- name: Read current Lemonade configuration
+  ansible.builtin.slurp:
+    path: /var/lib/lemonade/.cache/lemonade/config.json
+  register: ai_node_backend_config_file
+
+- name: Parse current Lemonade configuration
+  ansible.builtin.set_fact:
+    ai_node_backend_config: >-
+      {{ ai_node_backend_config_file.content | b64decode | from_json }}
+
+- name: Configure the preferred healthy backend
+  ansible.builtin.command:
+    argv:
+      - lemonade
+      - config
+      - set
+      - "llamacpp.backend={{ ai_node_default_backend }}"
+  when: >-
+    ai_node_backend_config.llamacpp.backend | default('auto') !=
+    ai_node_default_backend
+
+- name: Persist backend validation status
+  ansible.builtin.template:
+    src: status.json.j2
+    dest: "{{ ai_node_state_dir }}/backends.json"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Report backend selection
+  ansible.builtin.debug:
+    msg:
+      - "ROCm backend healthy: {{ ai_node_rocm_healthy | bool }}"
+      - "Vulkan backend healthy: {{ ai_node_vulkan_healthy | bool }}"
+      - "Default backend: {{ ai_node_default_backend }}"
+      - "Smoke-test model: {{ ai_node_smoke_model }}"
