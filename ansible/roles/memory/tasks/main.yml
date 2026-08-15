@@ -33,18 +33,31 @@
       {{ ai_node_memory_total_gib | round(1) }} GiB visible to Ubuntu.
   when: ai_node_memory_profile not in ['balanced', 'large', 'maximum', 'system']
 
-- name: Install pinned AMD debug tools with pipx
+- name: Inspect the installed amd-ttm version
+  ansible.builtin.command:
+    argv: [/usr/local/bin/amd-ttm, --version]
+  register: ai_node_amd_ttm_before
+  changed_when: false
+  failed_when: false
+  when: ai_node_memory_profile != 'system'
+
+- name: Install or reconcile pinned AMD debug tools with pipx
   ansible.builtin.command:
     argv:
       - pipx
       - install
+      - --force
       - "amd-debug-tools=={{ ai_node_amd_debug_tools_version }}"
-    creates: /usr/local/bin/amd-ttm
   environment:
     PIPX_HOME: /opt/pipx
     PIPX_BIN_DIR: /usr/local/bin
     PIPX_MAN_DIR: /usr/local/share/man
-  when: ai_node_memory_profile != 'system'
+  when:
+    - ai_node_memory_profile != 'system'
+    - >-
+      ai_node_amd_ttm_before.rc != 0 or
+      ai_node_amd_debug_tools_version not in
+      (ai_node_amd_ttm_before.stdout ~ ai_node_amd_ttm_before.stderr)
 
 - name: Verify installed amd-ttm version
   ansible.builtin.command:
