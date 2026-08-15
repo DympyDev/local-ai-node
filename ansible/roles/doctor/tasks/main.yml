@@ -1,5 +1,5 @@
 ---
-- name: Run initial diagnostics
+- name: Run final diagnostics
   ansible.builtin.command:
     argv:
       - runuser
@@ -12,13 +12,22 @@
   changed_when: false
   failed_when: false
 
-- name: Display initial diagnostics
+- name: Display final diagnostics
   ansible.builtin.debug:
     var: ai_node_doctor.stdout_lines
 
-- name: Explain incomplete readiness
+- name: Require an acceptable final diagnostic state
+  ansible.builtin.assert:
+    that:
+      - ai_node_doctor.rc in [0, 1, 4]
+    fail_msg: >-
+      ai-node doctor reported a required component failure (exit
+      {{ ai_node_doctor.rc }}). Review the diagnostics above and the setup log.
+
+- name: Explain non-ready diagnostic state
   ansible.builtin.debug:
     msg: >-
-      Readiness failures are expected until the AMD, memory, and inference
-      milestones are installed. The diagnostic command is intentionally strict.
+      ai-node doctor exited {{ ai_node_doctor.rc }}. Exit 1 means the machine is
+      usable with warnings; exit 4 means a reboot is required. Review the
+      diagnostics above for the exact state.
   when: ai_node_doctor.rc != 0
