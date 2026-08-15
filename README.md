@@ -1,0 +1,63 @@
+# Local AI Node
+
+Local AI Node is a reproducible setup project for Ubuntu 24.04 LTS local-AI
+workstations built around AMD Ryzen AI hardware. The project is in early v0.1
+development; the current implementation establishes the safe host-validation
+and configuration-management foundation.
+
+## Current milestone
+
+Milestone 1 includes:
+
+- a thin, rerunnable `bootstrap.sh`;
+- an Ansible playbook with preflight, base, and diagnostic roles;
+- strict Ubuntu 24.04 host validation;
+- installation of a small baseline package set;
+- a read-only `ai-node` diagnostic command with human and JSON output;
+- no disk, firmware, bootloader, GPU-memory, or network-listener changes.
+
+Lemonade, TTM configuration, backend installation, and dual-boot integration
+are not installed yet. `ai-node doctor` intentionally reports those missing
+readiness requirements.
+
+## Run locally
+
+On a fresh Ubuntu 24.04 LTS Desktop installation:
+
+```bash
+chmod +x bootstrap.sh bin/ai-node
+./bootstrap.sh
+```
+
+For a non-interactive run:
+
+```bash
+./bootstrap.sh --profile workstation --memory balanced --boot auto --yes
+```
+
+The bootstrap installs Ubuntu's `ansible-core` package if necessary and then
+runs the local playbook. It must be run as a normal user with sudo access.
+
+## Diagnostics
+
+```bash
+ai-node status
+ai-node doctor
+ai-node doctor --json
+ai-node memory status
+ai-node boot status
+```
+
+Doctor exit codes are `0` for ready, `1` for usable with warnings, `2` for a
+required component failure, `3` for an unsupported host, and `4` when a reboot
+is required.
+
+## Development checks
+
+```bash
+python3 -m unittest discover -s tests/unit -v
+ansible-playbook --syntax-check -i ansible/inventory.local.yml ansible/playbook.yml
+```
+
+See [LOCAL_AI_NODE_SPEC.md](LOCAL_AI_NODE_SPEC.md) for the complete scope and
+milestone plan.

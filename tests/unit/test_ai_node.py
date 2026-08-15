@@ -1,0 +1,95 @@
+import importlib.machinery
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+
+
+SCRIPT = Path(__file__).parents[2] / "bin" / "ai-node"
+loader = importlib.machinery.SourceFileLoader("ai_node", str(SCRIPT))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+ai_node = importlib.util.module_from_spec(spec)
+loader.exec_module(ai_node)
+
+
+class AiNodeTests(unittest.TestCase):
+    def make_root(self, ubuntu=True):
+        temporary = tempfile.TemporaryDirectory()
+        root = Path(temporary.name)
+        (root / "etc").mkdir()
+        (root / "proc").mkdir()
+        (root / "dev/dri").mkdir(parents=True)
+        (root / "sys/firmware/efi").mkdir(parents=True)
+        (root / "etc/os-release").write_text(
+            'ID=ubuntu\nVERSION_ID="24.04"\nPRETTY_NAME="Ubuntu 24.04.4 LTS"\n'
+            if ubuntu
+            else 'ID=fedora\nVERSION_ID="43"\nPRETTY_NAME="Fedora 43"\n',
+            encoding="utf-8",
+        )
+        (root / "proc/meminfo").write_text("MemTotal:       131072000 kB\n", encoding="utf-8")
+        (root / "proc/cpuinfo").write_text(
+            "model name : AMD Ryzen AI Max+ 395\n", encoding="utf-8"
+        )
+        return temporary, root
+
+    def test_unsupported_os_uses_exit_code_three(self):
+        temporary, root = self.make_root(ubuntu=False)
+        self.addCleanup(temporary.cleanup)
+        with mock.patch.dict("os.environ", {"AI_NODE_ROOT": str(root)}, clear=False), mock.patch.object(
+            ai_node, "command_output", return_value=""
+        ), mock.patch.object(ai_node, "api_healthy", return_value=False), mock.patch.object(
+            ai_node.shutil, "which", return_value=None
+        ):
+            data = ai_node.diagnostic()
+        self.assertFalse(data["system"]["supported"])
+        self.assertEqual(ai_node.EXIT_UNSUPPORTED, ai_node.exit_code(data))
+
+    def test_json_shape_and_hardware_detection(self):
+        temporary, root = self.make_root()
+        self.addCleanup(temporary.cleanup)
+        (root / "dev/dri/renderD128").touch()
+        (root / "dev/kfd").touch()
+
+        def output(argv, timeout=5):
+            outputs = {
+                "lspci": "03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Radeon 8060S",
+                "vulkaninfo": "GPU0: AMD Radeon 8060S",
+                "rocminfo": "Agent 2 Name: gfx1151",
+                "mokutil": "SecureBoot enabled",
+                "efibootmgr": "Boot0001* Windows Boot Manager",
+            }
+            return outputs.get(argv[0], "")
+
+        with mock.patch.dict("os.environ", {"AI_NODE_ROOT": str(root)}, clear=False), mock.patch.object(
+            ai_node, "command_output", side_effect=output
+        ), mock.patch.object(ai_node, "api_healthy", return_value=True), mock.patch.object(
+            ai_node, "current_groups", return_value={"render", "video"}
+        ), mock.patch.object(ai_node.shutil, "which", return_value="/usr/bin/tool"):
+            data = ai_node.diagnostic()
+
+        self.assertEqual(1, data["schemaVersion"])
+        self.assertEqual("gfx1151", data["hardware"]["architecture"])
+        self.assertEqual(125.0, data["hardware"]["memoryGiB"])
+        self.assertTrue(data["amd"]["vulkanHealthy"])
+        self.assertTrue(data["boot"]["windowsDetected"])
+        self.assertFalse(data["ready"])
+        self.assertIn(
+            "hardware-accelerated inference backend validation is not implemented yet",
+            data["failures"],
+        )
+        json.dumps(data)
+
+    def test_pending_reboot_takes_precedence(self):
+        data = {
+            "system": {"supported": True},
+            "memory": {"pendingReboot": True},
+            "failures": ["not configured"],
+            "warnings": [],
+        }
+        self.assertEqual(ai_node.EXIT_REBOOT_REQUIRED, ai_node.exit_code(data))
+
+
+if __name__ == "__main__":
+    unittest.main()

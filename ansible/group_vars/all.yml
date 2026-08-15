@@ -1,0 +1,19 @@
+---
+ai_node_version: "{{ lookup('ansible.builtin.file', playbook_dir + '/../VERSION') | trim }}"
+ai_node_profile: workstation
+ai_node_memory_profile: balanced
+ai_node_boot_mode: auto
+ai_node_api_url: "http://127.0.0.1:13305"
+
+ai_node_base_packages:
+  - ca-certificates
+  - curl
+  - git
+  - pciutils
+  - python3
+  - util-linux
+  - wget
+
+ai_node_state_dir: /var/lib/local-ai-node
+ai_node_log_dir: /var/log/local-ai-node
+ai_node_config_dir: /etc/local-ai-node

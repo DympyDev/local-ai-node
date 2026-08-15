@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Read-only diagnostics for a Local AI Node workstation."""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+try:
+    import grp
+    import pwd
+except ImportError:  # pragma: no cover - permits fixture tests on non-POSIX hosts
+    grp = None
+    pwd = None
+
+EXIT_READY = 0
+EXIT_WARNING = 1
+EXIT_FAILED = 2
+EXIT_UNSUPPORTED = 3
+EXIT_REBOOT_REQUIRED = 4
+
+DEFAULT_CONFIG = {
+    "version": "development",
+    "profile": "workstation",
+    "memoryProfile": "system",
+    "bootMode": "auto",
+    "apiUrl": "http://127.0.0.1:13305",
+}
+
+
+def rooted(path: str) -> Path:
+    root = Path(os.environ.get("AI_NODE_ROOT", "/"))
+    return root / path.lstrip("/")
+
+
+def read_text(path: str) -> str:
+    try:
+        return rooted(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def command_output(argv: list[str], timeout: float = 5) -> str:
+    if not shutil.which(argv[0]):
+        return ""
+    try:
+        result = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return (result.stdout + "\n" + result.stderr).strip()
+
+
+def parse_os_release() -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in read_text("/etc/os-release").splitlines():
+        if "=" not in line or line.startswith("#"):
+            continue
+        key, value = line.split("=", 1)
+        values[key] = value.strip().strip('"')
+    return values
+
+
+def load_config() -> dict[str, Any]:
+    config = dict(DEFAULT_CONFIG)
+    path = Path(os.environ.get("AI_NODE_CONFIG", str(rooted("/etc/local-ai-node/config.json"))))
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            config.update(loaded)
+    except (OSError, json.JSONDecodeError):
+        pass
+    return config
+
+
+def memory_gib() -> float | None:
+    match = re.search(r"^MemTotal:\s+(\d+)\s+kB$", read_text("/proc/meminfo"), re.MULTILINE)
+    return round(int(match.group(1)) / 1024 / 1024, 1) if match else None
+
+
+def cpu_model() -> str:
+    match = re.search(r"^model name\s*:\s*(.+)$", read_text("/proc/cpuinfo"), re.MULTILINE)
+    return match.group(1).strip() if match else platform.processor() or "unknown"
+
+
+def secure_boot_state() -> bool | None:
+    output = command_output(["mokutil", "--sb-state"]).lower()
+    if "secureboot enabled" in output:
+        return True
+    if "secureboot disabled" in output:
+        return False
+    return None
+
+
+def amd_gpu() -> str | None:
+    for line in command_output(["lspci"]).splitlines():
+        lowered = line.lower()
+        if ("vga" in lowered or "display" in lowered or "3d controller" in lowered) and (
+            "amd" in lowered or "ati" in lowered
+        ):
+            return line.split(": ", 1)[-1].strip()
+    return None
+
+
+def gpu_architecture() -> str | None:
+    output = command_output(["rocminfo"], timeout=10)
+    matches = re.findall(r"\bgfx\d+[a-z0-9]*\b", output, re.IGNORECASE)
+    return matches[0].lower() if matches else None
+
+
+def current_groups() -> set[str]:
+    if grp is None or pwd is None:
+        return set()
+    try:
+        user = os.environ.get("SUDO_USER") or pwd.getpwuid(os.getuid()).pw_name
+        primary_gid = pwd.getpwnam(user).pw_gid
+        return {
+            entry.gr_name
+            for entry in grp.getgrall()
+            if user in entry.gr_mem or entry.gr_gid == primary_gid
+        }
+    except (KeyError, OSError):
+        return set()
+
+
+def api_healthy(url: str) -> bool:
+    try:
+        request = Request(url, headers={"User-Agent": "ai-node-doctor/0.1"})
+        with urlopen(request, timeout=2) as response:
+            return 200 <= response.status < 500
+    except HTTPError as error:
+        return error.code < 500
+    except (URLError, OSError, ValueError):
+        return False
+
+
+def diagnostic() -> dict[str, Any]:
+    config = load_config()
+    release = parse_os_release()
+    version_id = release.get("VERSION_ID", "")
+    supported_os = release.get("ID") == "ubuntu" and version_id == "24.04"
+    render_devices = sorted(glob.glob(str(rooted("/dev/dri/render*"))))
+    groups = current_groups()
+    vulkan_output = command_output(["vulkaninfo", "--summary"], timeout=10)
+    rocm_output = command_output(["rocminfo"], timeout=10)
+    gpu = amd_gpu()
+    lemonade_installed = bool(shutil.which("lemonade-server") or shutil.which("lemonade"))
+    api_url = str(config.get("apiUrl", DEFAULT_CONFIG["apiUrl"]))
+    api_ok = api_healthy(api_url)
+    pending_reboot = rooted("/var/lib/local-ai-node/reboot-required").exists()
+
+    failures = []
+    warnings = []
+    if not supported_os:
+        failures.append("unsupported operating system")
+    if not rooted("/sys/firmware/efi").exists():
+        failures.append("UEFI firmware mode not detected")
+    if not gpu:
+        failures.append("AMD GPU not detected")
+    if not render_devices:
+        failures.append("DRM render device not detected")
+    if not vulkan_output or not re.search(r"(amd|radeon)", vulkan_output, re.IGNORECASE):
+        failures.append("Vulkan AMD device validation failed")
+    if not lemonade_installed:
+        failures.append("Lemonade Server not installed")
+    if not api_ok:
+        failures.append("Lemonade API is not healthy")
+    failures.append("hardware-accelerated inference backend validation is not implemented yet")
+    if not rooted("/dev/kfd").exists():
+        warnings.append("/dev/kfd is unavailable")
+    if "render" not in groups:
+        warnings.append("current user is not in the render group")
+    if "video" not in groups:
+        warnings.append("current user is not in the video group")
+    if not rocm_output or "agent" not in rocm_output.lower():
+        warnings.append("ROCm runtime validation unavailable")
+
+    ready = not failures and not pending_reboot
+    return {
+        "schemaVersion": 1,
+        "ready": ready,
+        "version": config.get("version"),
+        "profile": config.get("profile"),
+        "system": {
+            "os": release.get("PRETTY_NAME", "unknown"),
+            "supported": supported_os,
+            "kernel": platform.release(),
+            "firmware": "UEFI" if rooted("/sys/firmware/efi").exists() else "legacy-or-unknown",
+            "secureBoot": secure_boot_state(),
+            "tpmAvailable": rooted("/dev/tpmrm0").exists() or rooted("/dev/tpm0").exists(),
+        },
+        "hardware": {
+            "cpu": cpu_model(),
+            "memoryGiB": memory_gib(),
+            "gpu": gpu,
+            "architecture": gpu_architecture(),
+        },
+        "amd": {
+            "kfdAvailable": rooted("/dev/kfd").exists(),
+            "renderDevices": [Path(path).name for path in render_devices],
+            "videoGroup": "video" in groups,
+            "renderGroup": "render" in groups,
+            "vulkanHealthy": "Vulkan AMD device validation failed" not in failures,
+            "rocmHealthy": "ROCm runtime validation unavailable" not in warnings,
+        },
+        "memory": {
+            "profile": config.get("memoryProfile"),
+            "targetGiB": None,
+            "pendingReboot": pending_reboot,
+        },
+        "inference": {
+            "lemonadeInstalled": lemonade_installed,
+            "apiUrl": api_url,
+            "apiHealthy": api_ok,
+            "defaultBackend": None,
+            "rocmBackendHealthy": False,
+            "vulkanBackendHealthy": False,
+        },
+        "boot": {
+            "mode": config.get("bootMode"),
+            "windowsDetected": "windows boot manager" in command_output(["efibootmgr"]).lower(),
+            "separatePhysicalDisks": None,
+        },
+        "warnings": warnings,
+        "failures": failures,
+    }
+
+
+def display_value(value: Any) -> str:
+    if value is True:
+        return "OK"
+    if value is False:
+        return "FAILED"
+    if value is None:
+        return "unknown"
+    return str(value)
+
+
+def print_doctor(data: dict[str, Any]) -> None:
+    system = data["system"]
+    hardware = data["hardware"]
+    amd = data["amd"]
+    inference = data["inference"]
+    print(f"Local AI Node {data['version']}")
+    print("=" * 48)
+    print("System")
+    print(f"  OS                  {system['os']}")
+    print(f"  Kernel              {system['kernel']}")
+    print(f"  Firmware            {system['firmware']}")
+    print(f"  Secure Boot         {display_value(system['secureBoot'])}")
+    print("Hardware")
+    print(f"  CPU                 {hardware['cpu']}")
+    print(f"  RAM                 {display_value(hardware['memoryGiB'])} GiB")
+    print(f"  GPU                 {display_value(hardware['gpu'])}")
+    print(f"  GPU architecture    {display_value(hardware['architecture'])}")
+    print("AMD")
+    print(f"  /dev/kfd            {display_value(amd['kfdAvailable'])}")
+    print(f"  render device       {display_value(bool(amd['renderDevices']))}")
+    print(f"  Vulkan              {display_value(amd['vulkanHealthy'])}")
+    print(f"  ROCm                {display_value(amd['rocmHealthy'])}")
+    print("Inference")
+    print(f"  Lemonade            {display_value(inference['lemonadeInstalled'])}")
+    print(f"  API                 {inference['apiUrl']}")
+    print(f"  API health          {display_value(inference['apiHealthy'])}")
+    if data["warnings"]:
+        print("Warnings")
+        for warning in data["warnings"]:
+            print(f"  - {warning}")
+    if data["failures"]:
+        print("Failures")
+        for failure in data["failures"]:
+            print(f"  - {failure}")
+    overall = "READY" if data["ready"] else "NOT READY"
+    print("Overall")
+    print(f"  {overall}")
+
+
+def exit_code(data: dict[str, Any]) -> int:
+    if not data["system"]["supported"]:
+        return EXIT_UNSUPPORTED
+    if data["memory"]["pendingReboot"]:
+        return EXIT_REBOOT_REQUIRED
+    if data["failures"]:
+        return EXIT_FAILED
+    if data["warnings"]:
+        return EXIT_WARNING
+    return EXIT_READY
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="ai-node")
+    subparsers = parser.add_subparsers(dest="command")
+    doctor = subparsers.add_parser("doctor", help="run host readiness diagnostics")
+    doctor.add_argument("--json", action="store_true", dest="as_json")
+    subparsers.add_parser("status", help="show a compact readiness status")
+    memory = subparsers.add_parser("memory", help="show memory configuration")
+    memory.add_argument("action", choices=["status"])
+    boot = subparsers.add_parser("boot", help="show boot configuration")
+    boot.add_argument("action", choices=["status"])
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not args.command:
+        parser.print_help()
+        return EXIT_FAILED
+    data = diagnostic()
+    if args.command == "doctor":
+        if args.as_json:
+            print(json.dumps(data, indent=2, sort_keys=True))
+        else:
+            print_doctor(data)
+        return exit_code(data)
+    if args.command == "status":
+        state = "READY" if data["ready"] else "NOT READY"
+        print(f"Local AI Node {data['version']}: {state}")
+        return EXIT_READY
+    if args.command == "memory":
+        print(json.dumps(data["memory"], indent=2, sort_keys=True))
+        return EXIT_READY
+    if args.command == "boot":
+        print(json.dumps(data["boot"], indent=2, sort_keys=True))
+        return EXIT_READY
+    return EXIT_FAILED
+
+
+if __name__ == "__main__":
+    sys.exit(main())

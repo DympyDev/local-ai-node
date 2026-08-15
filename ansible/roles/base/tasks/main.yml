@@ -1,0 +1,43 @@
+---
+- name: Install baseline packages
+  ansible.builtin.apt:
+    name: "{{ ai_node_base_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create Local AI Node directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ ai_node_config_dir }}", mode: "0755" }
+    - { path: "{{ ai_node_state_dir }}", mode: "0755" }
+    - { path: "{{ ai_node_log_dir }}", mode: "0750" }
+
+- name: Install Local AI Node configuration
+  ansible.builtin.template:
+    src: config.json.j2
+    dest: "{{ ai_node_config_dir }}/config.json"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install ai-node command
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../bin/ai-node"
+    dest: /usr/local/bin/ai-node
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Record setup summary
+  ansible.builtin.template:
+    src: install-summary.txt.j2
+    dest: "{{ ai_node_log_dir }}/install-summary.txt"
+    owner: root
+    group: root
+    mode: "0640"

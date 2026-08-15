@@ -1,0 +1,33 @@
+---
+- name: Require the supported Ubuntu release
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == "Ubuntu"
+      - ansible_facts.distribution_version is version("24.04", ">=")
+      - ansible_facts.distribution_version is version("24.10", "<")
+    fail_msg: >-
+      Local AI Node v0.1 requires Ubuntu 24.04 LTS; detected
+      {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}.
+
+- name: Detect UEFI firmware mode
+  ansible.builtin.stat:
+    path: /sys/firmware/efi
+  register: ai_node_uefi
+
+- name: Detect AMD display controllers
+  ansible.builtin.command:
+    argv: [lspci, -nn]
+  register: ai_node_lspci
+  changed_when: false
+  failed_when: false
+
+- name: Report detected host
+  ansible.builtin.debug:
+    msg:
+      - "OS: {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}"
+      - "CPU: {{ ansible_facts.processor | default([]) | last | default('unknown') }}"
+      - "RAM: {{ (ansible_facts.memtotal_mb / 1024) | round(1) }} GiB"
+      - "Firmware: {{ 'UEFI' if ai_node_uefi.stat.exists else 'legacy or undetected' }}"
+      - >-
+        AMD display controller:
+        {{ 'detected' if ((ai_node_lspci.stdout | default('')) | regex_search('(?im)^(.*(VGA|Display).*(AMD|ATI).*)$')) else 'not detected' }}

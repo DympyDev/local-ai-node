@@ -1,0 +1,13 @@
+---
+- name: Configure Local AI Node
+  hosts: localhost
+  gather_facts: true
+  become: true
+
+  roles:
+    - role: preflight
+      tags: [preflight]
+    - role: base
+      tags: [base]
+    - role: doctor
+      tags: [doctor]
