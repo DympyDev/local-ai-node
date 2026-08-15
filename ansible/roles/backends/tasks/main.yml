@@ -48,7 +48,7 @@
   failed_when: false
   when: >-
     ai_node_backend_info.json.recipes.llamacpp.backends.rocm.state in
-    ['installable', 'update_required']
+    ['installable', 'update_available', 'update_required']
 
 - name: Refresh Lemonade backend state
   ansible.builtin.uri:
