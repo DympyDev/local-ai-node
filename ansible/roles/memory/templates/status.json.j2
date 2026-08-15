@@ -1,0 +1,8 @@
+{
+  "profile": {{ ai_node_memory_profile | to_json }},
+  "targetGiB": {{ (ai_node_memory_target_gib | int) if ai_node_memory_profile != 'system' else 'null' }},
+  "activeGiB": {{ ai_node_memory_active_gib | float }},
+  "managed": {{ ((ai_node_memory_profile != 'system') and ((ai_node_memory_owned.stat.exists | default(false)) or (ai_node_memory_set is not skipped))) | bool | lower }},
+  "pendingReboot": {{ ai_node_memory_pending_reboot | bool | lower }},
+  "toolVersion": {{ ai_node_amd_debug_tools_version | to_json }}
+}

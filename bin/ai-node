@@ -89,9 +89,30 @@ def load_config() -> dict[str, Any]:
     return config
 
 
+def load_json(path: str) -> dict[str, Any]:
+    try:
+        value = json.loads(read_text(path))
+        return value if isinstance(value, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
 def memory_gib() -> float | None:
     match = re.search(r"^MemTotal:\s+(\d+)\s+kB$", read_text("/proc/meminfo"), re.MULTILINE)
     return round(int(match.group(1)) / 1024 / 1024, 1) if match else None
+
+
+def active_ttm_gib() -> float | None:
+    page_size = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+    for path in (
+        "/sys/module/ttm/parameters/pages_limit",
+        "/sys/module/amdttm/parameters/pages_limit",
+        "/sys/module/amd_ttm/parameters/pages_limit",
+    ):
+        value = read_text(path).strip()
+        if value.isdigit():
+            return round(int(value) * page_size / 1024**3, 2)
+    return None
 
 
 def cpu_model() -> str:
@@ -163,7 +184,12 @@ def diagnostic() -> dict[str, Any]:
     lemonade_installed = bool(shutil.which("lemonade-server") or shutil.which("lemonade"))
     api_url = str(config.get("apiUrl", DEFAULT_CONFIG["apiUrl"]))
     api_ok = api_healthy(api_url)
-    pending_reboot = rooted("/var/lib/local-ai-node/reboot-required").exists()
+    memory_state = load_json("/var/lib/local-ai-node/memory.json")
+    reboot_reasons = sorted(
+        path.name for path in rooted("/var/lib/local-ai-node/reboot-required.d").glob("*")
+        if path.is_file()
+    )
+    pending_reboot = bool(reboot_reasons)
 
     failures = []
     warnings = []
@@ -223,9 +249,12 @@ def diagnostic() -> dict[str, Any]:
             "rocmHealthy": "ROCm runtime validation unavailable" not in warnings,
         },
         "memory": {
-            "profile": config.get("memoryProfile"),
-            "targetGiB": None,
+            "profile": memory_state.get("profile", config.get("memoryProfile")),
+            "targetGiB": memory_state.get("targetGiB"),
+            "activeGiB": active_ttm_gib(),
+            "managed": memory_state.get("managed", False),
             "pendingReboot": pending_reboot,
+            "rebootReasons": reboot_reasons,
         },
         "inference": {
             "lemonadeInstalled": lemonade_installed,
@@ -260,6 +289,7 @@ def print_doctor(data: dict[str, Any]) -> None:
     hardware = data["hardware"]
     amd = data["amd"]
     inference = data["inference"]
+    memory = data["memory"]
     print(f"Local AI Node {data['version']}")
     print("=" * 48)
     print("System")
@@ -277,6 +307,11 @@ def print_doctor(data: dict[str, Any]) -> None:
     print(f"  render device       {display_value(bool(amd['renderDevices']))}")
     print(f"  Vulkan              {display_value(amd['vulkanHealthy'])}")
     print(f"  ROCm                {display_value(amd['rocmHealthy'])}")
+    print("Memory")
+    print(f"  Profile             {memory['profile']}")
+    print(f"  TTM target          {display_value(memory['targetGiB'])} GiB")
+    print(f"  TTM active          {display_value(memory['activeGiB'])} GiB")
+    print(f"  Pending reboot      {display_value(memory['pendingReboot'])}")
     print("Inference")
     print(f"  Lemonade            {display_value(inference['lemonadeInstalled'])}")
     print(f"  API                 {inference['apiUrl']}")

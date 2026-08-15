@@ -4,6 +4,7 @@ ai_node_profile: workstation
 ai_node_memory_profile: balanced
 ai_node_boot_mode: auto
 ai_node_api_url: "http://127.0.0.1:13305"
+ai_node_amd_debug_tools_version: "0.2.20"
 ai_node_user: >-
   {{ lookup('ansible.builtin.env', 'SUDO_USER') |
      default(lookup('ansible.builtin.env', 'USER'), true) }}
@@ -15,6 +16,7 @@ ai_node_base_packages:
   - jq
   - mokutil
   - pciutils
+  - pipx
   - python3
   - util-linux
   - vulkan-tools
@@ -23,3 +25,4 @@ ai_node_base_packages:
 ai_node_state_dir: /var/lib/local-ai-node
 ai_node_log_dir: /var/log/local-ai-node
 ai_node_config_dir: /etc/local-ai-node
+ai_node_reboot_dir: "{{ ai_node_state_dir }}/reboot-required.d"

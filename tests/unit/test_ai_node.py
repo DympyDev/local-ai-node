@@ -112,6 +112,36 @@ class AiNodeTests(unittest.TestCase):
         self.assertFalse(data["amd"]["vulkanHealthy"])
         self.assertIn("Vulkan AMD device validation failed", data["failures"])
 
+    def test_active_ttm_gib_reads_kernel_pages(self):
+        temporary, root = self.make_root()
+        self.addCleanup(temporary.cleanup)
+        parameter = root / "sys/module/ttm/parameters"
+        parameter.mkdir(parents=True)
+        (parameter / "pages_limit").write_text("25165824\n", encoding="utf-8")
+        with mock.patch.dict("os.environ", {"AI_NODE_ROOT": str(root)}, clear=False):
+            self.assertEqual(96.0, ai_node.active_ttm_gib())
+
+    def test_memory_state_and_reboot_reason_are_reported(self):
+        temporary, root = self.make_root()
+        self.addCleanup(temporary.cleanup)
+        state_dir = root / "var/lib/local-ai-node"
+        reboot_dir = state_dir / "reboot-required.d"
+        reboot_dir.mkdir(parents=True)
+        (state_dir / "memory.json").write_text(
+            json.dumps({"profile": "balanced", "targetGiB": 96, "managed": True}),
+            encoding="utf-8",
+        )
+        (reboot_dir / "memory").write_text("changed\n", encoding="utf-8")
+        with mock.patch.dict("os.environ", {"AI_NODE_ROOT": str(root)}, clear=False), mock.patch.object(
+            ai_node, "command_output", return_value=""
+        ), mock.patch.object(ai_node, "api_healthy", return_value=False), mock.patch.object(
+            ai_node.shutil, "which", return_value=None
+        ):
+            data = ai_node.diagnostic()
+        self.assertEqual(96, data["memory"]["targetGiB"])
+        self.assertEqual(["memory"], data["memory"]["rebootReasons"])
+        self.assertEqual(ai_node.EXIT_REBOOT_REQUIRED, ai_node.exit_code(data))
+
 
 if __name__ == "__main__":
     unittest.main()

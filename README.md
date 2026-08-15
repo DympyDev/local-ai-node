@@ -26,10 +26,16 @@ AMD host validation now also:
 - reports `/dev/kfd` separately so ROCm availability does not hide a healthy
   Vulkan fallback.
 
-Lemonade, TTM configuration, backend installation, and dual-boot integration
-are not installed yet. `ai-node doctor` intentionally reports those missing
-readiness requirements. If group membership changes, log out and back in before
-running GPU tools manually.
+Unified-memory management now installs the pinned AMD `amd-ttm` helper and
+supports `balanced`, `large`, `maximum`, `system`, and explicit GiB profiles.
+The balanced default targets 75% of nominal installed RAM (96 GiB on a 128 GiB
+machine). A changed setting exits with code `4` until rebooted; `--reboot`
+allows the bootstrap to perform that reboot explicitly.
+
+Lemonade, backend installation, and dual-boot integration are not installed
+yet. `ai-node doctor` intentionally reports those missing readiness
+requirements. If group membership changes, log out and back in before running
+GPU tools manually.
 
 ## Run locally
 

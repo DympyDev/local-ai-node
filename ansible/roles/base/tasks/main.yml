@@ -16,6 +16,7 @@
   loop:
     - { path: "{{ ai_node_config_dir }}", mode: "0755" }
     - { path: "{{ ai_node_state_dir }}", mode: "0755" }
+    - { path: "{{ ai_node_reboot_dir }}", mode: "0755" }
     - { path: "{{ ai_node_log_dir }}", mode: "0750" }
 
 - name: Install Local AI Node configuration

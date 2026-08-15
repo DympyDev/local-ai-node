@@ -11,5 +11,7 @@
       tags: [base]
     - role: amd_host
       tags: [amd, amd_host]
+    - role: memory
+      tags: [memory]
     - role: doctor
       tags: [doctor]

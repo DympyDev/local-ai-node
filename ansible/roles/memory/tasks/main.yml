@@ -1,0 +1,220 @@
+---
+- name: Validate requested memory profile
+  ansible.builtin.assert:
+    that:
+      - >-
+        ai_node_memory_profile in ['balanced', 'large', 'maximum', 'system'] or
+        (ai_node_memory_profile | string) is regex('^[1-9][0-9]*$')
+    fail_msg: >-
+      Memory profile must be balanced, large, maximum, system, or a positive
+      integer GiB value; received {{ ai_node_memory_profile }}.
+
+- name: Calculate nominal installed memory
+  ansible.builtin.set_fact:
+    ai_node_memory_total_gib: "{{ (ansible_facts.memtotal_mb / 1024) | float }}"
+    ai_node_memory_nominal_gib: >-
+      {{ ((((ansible_facts.memtotal_mb / 1024) / 8) |
+            round(0, 'ceil') | int) * 8) | int }}
+
+- name: Calculate requested TTM target
+  ansible.builtin.set_fact:
+    ai_node_memory_target_gib: >-
+      {%- if ai_node_memory_profile == 'balanced' -%}
+      {{ (ai_node_memory_nominal_gib | int * 0.75) | round(0, 'floor') | int }}
+      {%- elif ai_node_memory_profile == 'large' -%}
+      {{ (ai_node_memory_nominal_gib | int * 0.90) | round(0, 'floor') | int }}
+      {%- elif ai_node_memory_profile == 'maximum' -%}
+      {{ ai_node_memory_nominal_gib | int -
+         ([8, (ai_node_memory_nominal_gib | int * 0.10) |
+          round(0, 'ceil') | int] | max) }}
+      {%- elif ai_node_memory_profile == 'system' -%}
+      0
+      {%- else -%}
+      {{ ai_node_memory_profile | int }}
+      {%- endif -%}
+
+- name: Validate custom memory target against available RAM
+  ansible.builtin.assert:
+    that:
+      - ai_node_memory_target_gib | int <= ai_node_memory_total_gib | round(0, 'floor') | int
+    fail_msg: >-
+      Requested TTM target {{ ai_node_memory_target_gib }} GiB exceeds the
+      {{ ai_node_memory_total_gib | round(1) }} GiB visible to Ubuntu.
+  when: ai_node_memory_profile not in ['balanced', 'large', 'maximum', 'system']
+
+- name: Install pinned AMD debug tools with pipx
+  ansible.builtin.command:
+    argv:
+      - pipx
+      - install
+      - "amd-debug-tools=={{ ai_node_amd_debug_tools_version }}"
+    creates: /usr/local/bin/amd-ttm
+  environment:
+    PIPX_HOME: /opt/pipx
+    PIPX_BIN_DIR: /usr/local/bin
+    PIPX_MAN_DIR: /usr/local/share/man
+  when: ai_node_memory_profile != 'system'
+
+- name: Verify installed amd-ttm version
+  ansible.builtin.command:
+    argv: [/usr/local/bin/amd-ttm, --version]
+  register: ai_node_amd_ttm_version
+  changed_when: false
+  when: ai_node_memory_profile != 'system'
+
+- name: Require the pinned amd-ttm release
+  ansible.builtin.assert:
+    that:
+      - ai_node_amd_debug_tools_version in ai_node_amd_ttm_version.stdout
+    fail_msg: >-
+      /usr/local/bin/amd-ttm is not the pinned
+      amd-debug-tools {{ ai_node_amd_debug_tools_version }} release.
+  when: ai_node_memory_profile != 'system'
+
+- name: Verify the amd-ttm command interface
+  ansible.builtin.command:
+    argv: [/usr/local/bin/amd-ttm, --help]
+  register: ai_node_amd_ttm_help
+  changed_when: false
+  when: ai_node_memory_profile != 'system'
+
+- name: Require the expected amd-ttm interface
+  ansible.builtin.assert:
+    that:
+      - "'--set' in ai_node_amd_ttm_help.stdout"
+      - "'--clear' in ai_node_amd_ttm_help.stdout"
+    fail_msg: >-
+      The installed amd-ttm command does not provide the verified --set and
+      --clear interface. Memory configuration was not attempted.
+  when: ai_node_memory_profile != 'system'
+
+- name: Check whether Local AI Node owns the TTM configuration
+  ansible.builtin.stat:
+    path: "{{ ai_node_state_dir }}/memory-managed"
+  register: ai_node_memory_owned
+
+- name: Read persisted TTM configuration
+  ansible.builtin.slurp:
+    path: /etc/modprobe.d/ttm.conf
+  register: ai_node_ttm_config
+  failed_when: false
+
+- name: Calculate desired TTM page limit
+  ansible.builtin.set_fact:
+    ai_node_memory_target_pages: "{{ ai_node_memory_target_gib | int * 262144 }}"
+    ai_node_memory_config_matches: >-
+      {{ ai_node_ttm_config.content is defined and
+         ((ai_node_ttm_config.content | b64decode) is
+          regex('(?m)^options\\s+[^\\s]+\\s+pages_limit=' ~
+                (ai_node_memory_target_gib | int * 262144) ~ '(?:\\s|$)')) }}
+
+- name: Apply requested TTM target with amd-ttm
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/amd-ttm
+      - --set
+      - "{{ ai_node_memory_target_gib }}"
+    stdin: "n\n"
+  register: ai_node_memory_set
+  when:
+    - ai_node_memory_profile != 'system'
+    - not (ai_node_memory_config_matches | bool)
+
+- name: Mark TTM configuration as Local AI Node managed
+  ansible.builtin.file:
+    path: "{{ ai_node_state_dir }}/memory-managed"
+    state: touch
+    owner: root
+    group: root
+    mode: "0644"
+    modification_time: preserve
+    access_time: preserve
+  when: ai_node_memory_set is not skipped
+
+- name: Clear a previously managed TTM setting for system profile
+  ansible.builtin.command:
+    argv: [/usr/local/bin/amd-ttm, --clear]
+    stdin: "n\n"
+  register: ai_node_memory_clear
+  when:
+    - ai_node_memory_profile == 'system'
+    - ai_node_memory_owned.stat.exists
+    - ai_node_ttm_config.content is defined
+
+- name: Release ownership of system TTM configuration
+  ansible.builtin.file:
+    path: "{{ ai_node_state_dir }}/memory-managed"
+    state: absent
+  when:
+    - ai_node_memory_profile == 'system'
+    - ai_node_memory_owned.stat.exists
+
+- name: Read the active kernel TTM page limit
+  ansible.builtin.shell: |
+    set -o pipefail
+    for parameter in \
+      /sys/module/ttm/parameters/pages_limit \
+      /sys/module/amdttm/parameters/pages_limit \
+      /sys/module/amd_ttm/parameters/pages_limit; do
+      if [ -r "$parameter" ]; then
+        tr -d '[:space:]' < "$parameter"
+        exit 0
+      fi
+    done
+    exit 1
+  args:
+    executable: /bin/bash
+  register: ai_node_memory_active_pages
+  changed_when: false
+  failed_when: false
+
+- name: Read the kernel page size
+  ansible.builtin.command:
+    argv: [getconf, PAGE_SIZE]
+  register: ai_node_page_size
+  changed_when: false
+
+- name: Determine memory reboot state
+  ansible.builtin.set_fact:
+    ai_node_memory_active_gib: >-
+      {{ ((ai_node_memory_active_pages.stdout | default('0') | int) *
+           (ai_node_page_size.stdout | int) / 1073741824) | round(2) }}
+    ai_node_memory_pending_reboot: >-
+      {{ ((ai_node_memory_profile != 'system') and
+          ((ai_node_memory_active_pages.stdout | default('0') | int) !=
+           (ai_node_memory_target_pages | int))) or
+         ((ai_node_memory_profile == 'system') and
+          (ai_node_memory_clear is not skipped)) }}
+
+- name: Record memory reboot requirement
+  ansible.builtin.copy:
+    content: "TTM memory configuration changed\n"
+    dest: "{{ ai_node_reboot_dir }}/memory"
+    owner: root
+    group: root
+    mode: "0644"
+  when: ai_node_memory_pending_reboot | bool
+
+- name: Clear satisfied memory reboot requirement
+  ansible.builtin.file:
+    path: "{{ ai_node_reboot_dir }}/memory"
+    state: absent
+  when: not (ai_node_memory_pending_reboot | bool)
+
+- name: Persist memory status
+  ansible.builtin.template:
+    src: status.json.j2
+    dest: "{{ ai_node_state_dir }}/memory.json"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Report memory configuration
+  ansible.builtin.debug:
+    msg:
+      - "Profile: {{ ai_node_memory_profile }}"
+      - >-
+        Target:
+        {{ (ai_node_memory_target_gib ~ ' GiB') if ai_node_memory_profile != 'system' else 'kernel/system default' }}
+      - "Active TTM limit: {{ ai_node_memory_active_gib }} GiB"
+      - "Reboot required: {{ ai_node_memory_pending_reboot | bool }}"

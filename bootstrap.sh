@@ -141,7 +141,16 @@ ANSIBLE_CONFIG="$SCRIPT_DIR/ansible/ansible.cfg" \
   ansible-playbook "${ansible_args[@]}"
 
 if [[ "$reboot_requested" == true ]]; then
-  printf 'No Milestone 1 changes require a reboot; the system was not rebooted.\n'
+  if find /var/lib/local-ai-node/reboot-required.d -mindepth 1 -maxdepth 1 -type f -print -quit 2>/dev/null | grep -q .; then
+    printf 'Setup requires a reboot. Rebooting now because --reboot was supplied.\n'
+    sudo systemctl reboot
+    exit 0
+  fi
+  printf 'No setup changes require a reboot; the system was not rebooted.\n'
+elif find /var/lib/local-ai-node/reboot-required.d -mindepth 1 -maxdepth 1 -type f -print -quit 2>/dev/null | grep -q .; then
+  printf '\nSetup completed, but a reboot is required.\n'
+  printf 'Reboot, then run: ai-node doctor\n'
+  exit 4
 fi
 
 printf '\nSetup foundation complete. Run: ai-node doctor\n'
